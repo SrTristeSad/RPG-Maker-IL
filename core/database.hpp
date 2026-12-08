@@ -43,12 +43,14 @@ struct SkillRecord {
     int icon=0,mpCost=0,tpCost=0,power=0;
     SkillScope scope=SkillScope::OneEnemy;
     SkillEffect effect=SkillEffect::PhysicalDamage;
+    RecordId elementId=0;
 };
 struct WeaponRecord {
     RecordId id=0;
     std::string name,description;
     int icon=0,price=0;
     Parameters bonus{};
+    RecordId typeId=0;
 };
 enum class ArmorSlot { Shield, Head, Body, Accessory };
 struct ArmorRecord {
@@ -57,6 +59,7 @@ struct ArmorRecord {
     int icon=0,price=0;
     Parameters bonus{};
     ArmorSlot slot=ArmorSlot::Body;
+    RecordId typeId=0;
 };
 enum class DropKind { Item, Weapon, Armor };
 struct EnemyDrop {
@@ -95,6 +98,15 @@ struct StateRecord {
 constexpr std::size_t maxTroopMembers=8,maxEnemySkills=32,maxEnemyDrops=3;
 constexpr int maxReward=99999999;
 struct BattleRewards {long long exp=0,gold=0;};
+enum class Term : std::size_t { Level, HP, MP, TP, Attack, Guard, Skill, Item, Gold, Round, None, Count };
+struct SystemSettings {
+    int startingGold=0;
+    bool encountersEnabled=true;
+    bool showEnemyHP=true;
+    std::array<std::string,static_cast<std::size_t>(Term::Count)> terms{
+        "Lv","HP","MP","TP","Attack","Guard","Skill","Item","Gold","Round","(none)"};
+};
+struct TypeRecord {RecordId id=0;std::string name;};
 struct Database {
     std::vector<ActorRecord> actors;
     std::vector<ClassRecord> classes;
@@ -105,7 +117,11 @@ struct Database {
     std::vector<EnemyRecord> enemies;
     std::vector<TroopRecord> troops;
     std::vector<StateRecord> states;
+    SystemSettings system;
+    std::vector<TypeRecord> elements,weaponTypes,armorTypes;
+
 };
+const std::string& term(const Database&,Term);
 void validateDatabase(const Database& database);
 const ActorRecord* findActor(const Database& database,RecordId id) noexcept;
 const ClassRecord* findClass(const Database& database,RecordId id) noexcept;

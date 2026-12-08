@@ -221,9 +221,9 @@ std::string encodeProject(const ProjectDocument& d) {
         {"recoverHP",item.recoverHP},{"recoverMP",item.recoverMP}});
     Json skills=Json::array(),weapons=Json::array(),armors=Json::array();
     for(const auto& s:d.database.skills)skills.push_back(Json{{"id",s.id},{"name",s.name},{"description",s.description},{"icon",s.icon},
-        {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)}});
-    for(const auto& w:d.database.weapons)weapons.push_back(Json{{"id",w.id},{"name",w.name},{"description",w.description},{"icon",w.icon},{"price",w.price},{"bonus",w.bonus}});
-    for(const auto& a:d.database.armors)armors.push_back(Json{{"id",a.id},{"name",a.name},{"description",a.description},{"icon",a.icon},{"price",a.price},{"bonus",a.bonus},{"slot",static_cast<int>(a.slot)}});
+        {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)},{"elementId",s.elementId}});
+    for(const auto& w:d.database.weapons)weapons.push_back(Json{{"id",w.id},{"name",w.name},{"description",w.description},{"icon",w.icon},{"price",w.price},{"bonus",w.bonus},{"typeId",w.typeId}});
+    for(const auto& a:d.database.armors)armors.push_back(Json{{"id",a.id},{"name",a.name},{"description",a.description},{"icon",a.icon},{"price",a.price},{"bonus",a.bonus},{"slot",static_cast<int>(a.slot)},{"typeId",a.typeId}});
     Json enemies=Json::array(),troops=Json::array(),states=Json::array();
     for(const auto& e:d.database.enemies){
         Json drops=Json::array();for(const auto& drop:e.drops)drops.push_back(Json::array({static_cast<int>(drop.kind),drop.id,drop.denominator}));
@@ -246,6 +246,12 @@ std::string encodeProject(const ProjectDocument& d) {
     root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)},
         {"skills",std::move(skills)},{"weapons",std::move(weapons)},{"armors",std::move(armors)},
         {"enemies",std::move(enemies)},{"troops",std::move(troops)},{"states",std::move(states)}};
+    const auto encodeTypes=[](const std::vector<TypeRecord>& types){
+        Json rows=Json::array();for(const auto& t:types)rows.push_back(Json{{"id",t.id},{"name",t.name}});return rows;
+    };
+    root["database"]["types"]=Json{{"elements",encodeTypes(d.database.elements)},{"weapons",encodeTypes(d.database.weaponTypes)},{"armors",encodeTypes(d.database.armorTypes)}};
+    root["database"]["system"]=Json{{"startingGold",d.database.system.startingGold},{"encountersEnabled",d.database.system.encountersEnabled},
+        {"showEnemyHP",d.database.system.showEnemyHP},{"terms",d.database.system.terms}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -457,12 +463,12 @@ ProjectDocument decodeProject(std::string_view text) {
         if(db.contains("skills"))for(const auto& row:readList("skills"))result.database.skills.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
             number(row,"mpCost",maxParameter),number(row,"tpCost",100),number(row,"power",maxParameter),
-            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3))});
+            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3)),row.contains("elementId")?id(row,"elementId"):0u});
         if(db.contains("weapons"))for(const auto& row:readList("weapons"))result.database.weapons.push_back({
-            id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row)});
+            id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row),row.contains("typeId")?id(row,"typeId"):0u});
         if(db.contains("armors"))for(const auto& row:readList("armors"))result.database.armors.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row),
-            static_cast<ArmorSlot>(number(row,"slot",3))});
+            static_cast<ArmorSlot>(number(row,"slot",3)),row.contains("typeId")?id(row,"typeId"):0u});
         if(db.contains("enemies"))for(const auto& row:readList("enemies")){
             EnemyRecord e{id(row,"id"),row.at("name").get<std::string>(),params(row,"parameters"),number(row,"exp",maxReward),number(row,"gold",maxReward)};
             const auto& skills=row.at("skills");const auto& drops=row.at("drops");
@@ -490,6 +496,24 @@ ProjectDocument decodeProject(std::string_view text) {
             id(row,"id"),row.at("name").get<std::string>(),number(row,"icon",65535),number(row,"priority",100),
             static_cast<StateRestriction>(number(row,"restriction",1)),number(row,"minTurns",999),number(row,"maxTurns",999),
             row.at("removeAtBattleEnd").get<bool>(),params(row,"rates")});
+        if(db.contains("types")){
+            const auto& types=db.at("types");
+            const auto readTypes=[&](const char* key,std::vector<TypeRecord>& result){
+                const auto& rows=types.at(key);
+                if(!rows.is_array()||rows.size()>maxRecordId)throw std::invalid_argument("Invalid types list");
+                for(const auto& row:rows)result.push_back({id(row,"id"),row.at("name").get<std::string>()});
+            };
+            readTypes("elements",result.database.elements);readTypes("weapons",result.database.weaponTypes);readTypes("armors",result.database.armorTypes);
+        }
+        if(db.contains("system")){
+            const auto& system=db.at("system");auto& settings=result.database.system;
+            settings.startingGold=number(system,"startingGold",maxReward);
+            settings.encountersEnabled=system.at("encountersEnabled").get<bool>();
+            settings.showEnemyHP=system.at("showEnemyHP").get<bool>();
+            const auto& terms=system.at("terms");
+            if(!terms.is_array()||terms.size()!=settings.terms.size())throw std::invalid_argument("Invalid terms list");
+            for(std::size_t i=0;i<settings.terms.size();++i)settings.terms[i]=terms.at(i).get<std::string>();
+        }
     }
     if(root.contains("encounters")){
         const auto& list=root.at("encounters");

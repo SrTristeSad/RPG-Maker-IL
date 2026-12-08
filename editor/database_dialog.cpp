@@ -122,7 +122,7 @@ bool editItem(QWidget* parent,il::ItemRecord& item){
     item.icon=icon->value();item.price=price->value();item.consumable=consumable->isChecked();item.scope=static_cast<il::ItemScope>(scope->currentIndex());
     item.recoverHP=hp->value();item.recoverMP=mp->value();return true;
 }
-bool editSkill(QWidget* parent,il::SkillRecord& s,const il::Database&){
+bool editSkill(QWidget* parent,il::SkillRecord& s,const il::Database& db){
     QDialog dialog(parent);dialog.setWindowTitle("Skill");dialog.resize(510,420);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
     auto* name=new QLineEdit(str(s.name));name->setMaxLength(128);auto* description=new QPlainTextEdit(str(s.description));
@@ -131,20 +131,26 @@ bool editSkill(QWidget* parent,il::SkillRecord& s,const il::Database&){
     auto* scope=new QComboBox;scope->addItems({"One Enemy","All Enemies","One Ally","All Allies","User"});scope->setCurrentIndex(static_cast<int>(s.scope));
     auto* effect=new QComboBox;effect->addItems({"Physical Damage","Magic Damage","Recover HP","Recover MP"});effect->setCurrentIndex(static_cast<int>(s.effect));
     form->addRow("Name",name);form->addRow("Description",description);form->addRow("Icon",icon);form->addRow("MP Cost",mp);form->addRow("TP Cost",tp);
-    form->addRow("Scope",scope);form->addRow("Effect",effect);form->addRow("Power",power);
+    auto* element=new QComboBox;element->addItem("(None)",0u);
+    for(const auto& type:db.elements)element->addItem(str(type.name),static_cast<quint32>(type.id));
+    element->setCurrentIndex(element->findData(static_cast<quint32>(s.elementId)));
+    form->addRow("Scope",scope);form->addRow("Effect",effect);form->addRow("Power",power);form->addRow("Element",element);
     if(!acceptDialog(dialog,layout))return false;
     s.name=utf8(name->text().trimmed());s.description=utf8(description->toPlainText());s.icon=icon->value();
     s.mpCost=mp->value();s.tpCost=tp->value();s.power=power->value();s.scope=static_cast<il::SkillScope>(scope->currentIndex());
-    s.effect=static_cast<il::SkillEffect>(effect->currentIndex());return true;
+    s.effect=static_cast<il::SkillEffect>(effect->currentIndex());s.elementId=element->currentData().toUInt();return true;
 }
 template<class Equipment>
-bool editEquipment(QWidget* parent,Equipment& item,const il::Database&){
+bool editEquipment(QWidget* parent,Equipment& item,const il::Database& db){
     constexpr bool armor=std::is_same_v<Equipment,il::ArmorRecord>;
     QDialog dialog(parent);dialog.setWindowTitle(armor?"Armor":"Weapon");dialog.resize(500,480);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
     auto* name=new QLineEdit(str(item.name));name->setMaxLength(128);auto* description=new QPlainTextEdit(str(item.description));
     auto* icon=number(0,65535,item.icon);auto* price=number(0,il::maxItemPrice,item.price);
     form->addRow("Name",name);form->addRow("Description",description);form->addRow("Icon",icon);form->addRow("Price",price);
+    auto* type=new QComboBox;type->addItem("(None)",0u);
+    for(const auto& entry:armor?db.armorTypes:db.weaponTypes)type->addItem(str(entry.name),static_cast<quint32>(entry.id));
+    type->setCurrentIndex(type->findData(static_cast<quint32>(item.typeId)));form->addRow("Type",type);
     QComboBox* slot=nullptr;
     if constexpr(armor){slot=new QComboBox;slot->addItems({"Shield","Head","Body","Accessory"});slot->setCurrentIndex(static_cast<int>(item.slot));form->addRow("Slot",slot);}
     const char* labels[]={"Max HP","Max MP","Attack","Defense","M. Attack","M. Defense","Agility","Luck"};
@@ -154,6 +160,7 @@ bool editEquipment(QWidget* parent,Equipment& item,const il::Database&){
     item.name=utf8(name->text().trimmed());item.description=utf8(description->toPlainText());item.icon=icon->value();item.price=price->value();
     for(int i=0;i<8;++i)item.bonus[i]=values[i]->value();
     if constexpr(armor)item.slot=static_cast<il::ArmorSlot>(slot->currentIndex());
+    item.typeId=type->currentData().toUInt();
     return true;
 }
 const char* parameterLabels[]={"Max HP","Max MP","Attack","Defense","M. Attack","M. Defense","Agility","Luck"};
@@ -313,6 +320,42 @@ bool editDatabase(QWidget* parent,il::Database& database){
     tabs->addTab(makeTable(dialog,staged,&il::Database::enemies,editEnemy,changed,"Enemy"),"Enemies");
     tabs->addTab(makeTable(dialog,staged,&il::Database::troops,editTroop,changed,"Troop"),"Troops");
     tabs->addTab(makeTable(dialog,staged,&il::Database::states,editState,changed,"State"),"States");
-    if(!acceptDialog(dialog,layout) || !changed)return false;
+    auto* system1=new QWidget;auto* form1=new QFormLayout(system1);
+    auto* gold=number(0,il::maxReward,staged.system.startingGold);form1->addRow("Starting Gold",gold);
+    tabs->addTab(system1,"System 1");
+    auto* system2=new QWidget;auto* form2=new QFormLayout(system2);
+    auto* encounters=new QCheckBox;encounters->setChecked(staged.system.encountersEnabled);
+    auto* hp=new QCheckBox;hp->setChecked(staged.system.showEnemyHP);
+    form2->addRow("Enable random encounters",encounters);form2->addRow("Show enemy HP gauges",hp);
+    tabs->addTab(system2,"System 2");
+    auto editType=[](QWidget* parent,il::TypeRecord& type,const il::Database&){
+        QDialog sub(parent);sub.setWindowTitle("Type");auto* layout=new QVBoxLayout(&sub);
+        auto* name=new QLineEdit(str(type.name));name->setMaxLength(128);layout->addWidget(name);
+        if(!acceptDialog(sub,layout))return false;type.name=utf8(name->text().trimmed());return true;
+    };
+    auto* types=new QTabWidget;
+    types->addTab(makeTable(dialog,staged,&il::Database::elements,editType,changed,"Element"),"Elements");
+    types->addTab(makeTable(dialog,staged,&il::Database::weaponTypes,editType,changed,"Weapon Type"),"Weapon Types");
+    types->addTab(makeTable(dialog,staged,&il::Database::armorTypes,editType,changed,"Armor Type"),"Armor Types");
+    tabs->addTab(types,"Types");
+    auto* terms=new QWidget;auto* termForm=new QFormLayout(terms);
+    const char* labels[]={"Level","HP","MP","TP","Attack","Guard","Skill","Item","Currency","Round","Empty list"};
+    std::array<QLineEdit*,static_cast<std::size_t>(il::Term::Count)> entries{};
+    for(std::size_t i=0;i<entries.size();++i){
+        entries[i]=new QLineEdit(str(staged.system.terms[i]));entries[i]->setMaxLength(32);termForm->addRow(labels[i],entries[i]);
+    }
+    tabs->addTab(terms,"Terms");
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();
+        for(std::size_t i=0;i<entries.size();++i)next.system.terms[i]=utf8(entries[i]->text().trimmed());
+        try{il::validateDatabase(next);}
+        catch(const std::exception& error){QMessageBox::warning(&dialog,"Database",QString::fromUtf8(error.what()));return;}
+        changed=changed || next.system.startingGold!=staged.system.startingGold || next.system.encountersEnabled!=staged.system.encountersEnabled ||
+            next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.terms!=staged.system.terms;
+        staged=std::move(next);dialog.accept();
+    });
+    if(dialog.exec()!=QDialog::Accepted || !changed)return false;
     database=std::move(staged);return true;
 }

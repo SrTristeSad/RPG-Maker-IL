@@ -26,7 +26,16 @@ const ArmorRecord* findArmor(const Database& db,RecordId id) noexcept{return fin
 const EnemyRecord* findEnemy(const Database& db,RecordId id) noexcept{return find(db.enemies,id);}
 const TroopRecord* findTroop(const Database& db,RecordId id) noexcept{return find(db.troops,id);}
 const StateRecord* findState(const Database& db,RecordId id) noexcept{return find(db.states,id);}
+const std::string& term(const Database& db,Term key){return db.system.terms.at(static_cast<std::size_t>(key));}
 void validateDatabase(const Database& db){
+    validateRecords(db.elements);validateRecords(db.weaponTypes);validateRecords(db.armorTypes);
+    if(!bounded(db.system.startingGold,maxReward))throw std::invalid_argument("Invalid starting gold");
+    for(const auto& text:db.system.terms)
+        if(text.empty() || text.size()>64 || text.find_first_of("\r\n\t")!=std::string::npos)
+            throw std::invalid_argument("Invalid system term");
+    for(const auto& s:db.skills)if(s.elementId && !find(db.elements,s.elementId))throw std::invalid_argument("Missing skill element");
+    for(const auto& w:db.weapons)if(w.typeId && !find(db.weaponTypes,w.typeId))throw std::invalid_argument("Missing weapon type");
+    for(const auto& a:db.armors)if(a.typeId && !find(db.armorTypes,a.typeId))throw std::invalid_argument("Missing armor type");
     validateRecords(db.actors);validateRecords(db.classes);validateRecords(db.items);
     validateRecords(db.skills);validateRecords(db.weapons);validateRecords(db.armors);
     validateRecords(db.enemies);validateRecords(db.troops);validateRecords(db.states);

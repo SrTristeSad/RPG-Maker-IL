@@ -44,5 +44,13 @@ int main(){
     invalid=db;invalid.enemies[0].drops[0].denominator=0;CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.troops[0].members[0].x=816;CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.states[0].minTurns=4;CHECK(rejects([&]{validateDatabase(invalid);}));
+    db.elements.push_back({1,"Fire"});db.weaponTypes.push_back({1,"Sword"});db.armorTypes.push_back({1,"Heavy"});
+    db.skills[0].elementId=1;db.weapons[0].typeId=1;db.armors[0].typeId=1;
+    db.system.startingGold=50;db.system.encountersEnabled=false;db.system.terms[static_cast<std::size_t>(Term::Gold)]="G";
+    validateDatabase(db);CHECK(term(db,Term::Gold)=="G");
+    invalid=db;invalid.elements.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.weaponTypes.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.system.startingGold=-1;CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.system.terms[0]="";CHECK(rejects([&]{validateDatabase(invalid);}));
     std::cout<<"Database tests passed\n";
 }

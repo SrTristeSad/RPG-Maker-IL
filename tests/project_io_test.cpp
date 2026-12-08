@@ -84,10 +84,17 @@ int main() {
     doc.startingParty=std::vector<il::RecordId>{1};
     doc.database.classes[0].learnings=std::vector<il::SkillLearning>{{3,1}};
     doc.encounters.push_back({1,15,{{1,2,10}}});
+    doc.database.elements.push_back({1,"Fire"});doc.database.weaponTypes.push_back({1,"Sword"});doc.database.armorTypes.push_back({1,"Heavy"});
+    doc.database.skills[0].elementId=1;doc.database.weapons[0].typeId=1;doc.database.armors[0].typeId=1;
+    doc.database.system.startingGold=75;doc.database.system.encountersEnabled=false;doc.database.system.showEnemyHP=false;
+    doc.database.system.terms[static_cast<std::size_t>(il::Term::Gold)]="Coins";
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.system.startingGold==75 && !decoded.database.system.encountersEnabled && !decoded.database.system.showEnemyHP);
+    CHECK(il::term(decoded.database,il::Term::Gold)=="Coins" && decoded.database.elements[0].name=="Fire");
+    CHECK(decoded.database.skills[0].elementId==1 && decoded.database.weapons[0].typeId==1 && decoded.database.armors[0].typeId==1);
     CHECK(decoded.database.classes[0].learnings && decoded.database.classes[0].learnings->front().level==3);
     CHECK(decoded.encounters.size()==1 && decoded.encounters[0].steps==15 && decoded.encounters[0].entries[0].region==2);
     CHECK(decoded.startingParty && decoded.startingParty->size()==1 && decoded.startingParty->front()==1);
