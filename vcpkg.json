@@ -1,0 +1,5 @@
+{
+  "name": "rpg-maker-il",
+  "version-string": "0.0.1",
+  "dependencies": ["qtbase", "sdl3", "lua"]
+}
