@@ -1,0 +1,26 @@
+#pragma once
+#include "map_grid.hpp"
+#include <array>
+#include <cstdint>
+namespace il {
+enum Neighbor : std::uint8_t {
+    North=1, East=2, South=4, West=8,
+    NorthEast=16, SouthEast=32, SouthWest=64, NorthWest=128
+};
+// Diagonals count only when both adjacent cardinal neighbors connect.
+std::uint8_t normalizeFloorMask(std::uint8_t mask) noexcept;
+std::uint8_t floorMask(const MapGrid& map,int x,int y,int layer);
+enum class CornerShape { Interior, Concave, HorizontalEdge, VerticalEdge, Convex };
+struct FloorQuarter {
+    CornerShape shape;
+    int sourceX,sourceY; // 24 px quarter coordinates in a 96 x 144 block.
+};
+// Order: top-left, top-right, bottom-left, bottom-right.
+std::array<FloorQuarter,4> floorQuarters(std::uint8_t mask) noexcept;
+constexpr TileId a2TileBase=4096;
+constexpr int a2TileCount=32;
+bool isA2Tile(TileId id) noexcept;
+struct PixelRect { int x,y,width,height; };
+// Compute 4 source rectangles from one standard 768 x 576 A2 sheet.
+std::array<PixelRect,4> a2SourceRects(TileId id,std::uint8_t mask);
+}

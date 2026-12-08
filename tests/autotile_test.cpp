@@ -1,0 +1,43 @@
+#include "autotile.hpp"
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#define CHECK(e) do {if(!(e)){std::cerr<<"Failed at line "<<__LINE__<<'\n';return 1;}}while(false)
+int main(){
+    using namespace il;
+    std::set<unsigned> unique;
+    for(int mask=0;mask<256;++mask){
+        const auto n=normalizeFloorMask(static_cast<std::uint8_t>(mask));
+        unique.insert(n);
+        CHECK(normalizeFloorMask(n)==n);
+        const auto q=floorQuarters(n);
+        for(const auto& part:q) CHECK(part.sourceX>=0 && part.sourceX<4 && part.sourceY>=0 && part.sourceY<6);
+        for(TileId id=a2TileBase;id<a2TileBase+a2TileCount;++id)
+            for(const auto& r:a2SourceRects(id,n))
+                CHECK(r.x>=0 && r.y>=0 && r.x+r.width<=768 && r.y+r.height<=576);
+    }
+    CHECK(unique.size()==47);
+    CHECK(normalizeFloorMask(NorthEast)==0);
+    CHECK(normalizeFloorMask(North|East|NorthEast)==(North|East|NorthEast));
+    for(auto q:floorQuarters(0)) CHECK(q.shape==CornerShape::Convex);
+    for(auto q:floorQuarters(255)) CHECK(q.shape==CornerShape::Interior);
+    auto q=floorQuarters(North|West);
+    CHECK(q[0].shape==CornerShape::Concave && q[0].sourceX==2 && q[0].sourceY==0);
+    CHECK(floorQuarters(West)[0].shape==CornerShape::HorizontalEdge);
+    CHECK(floorQuarters(North)[0].shape==CornerShape::VerticalEdge);
+    MapGrid grid(3,3);
+    const auto id=a2TileBase;
+    for(int y=0;y<3;++y) for(int x=0;x<3;++x) grid.setTile(x,y,0,id);
+    CHECK(floorMask(grid,1,1,0)==255);
+    grid.setTile(0,0,0,id+1);
+    CHECK(floorMask(grid,1,1,0)==(255-NorthWest));
+    CHECK(floorQuarters(floorMask(grid,1,1,0))[0].shape==CornerShape::Concave);
+    grid.setTile(1,0,0,0);
+    CHECK((floorMask(grid,1,1,0)&(North|NorthWest|NorthEast))==0);
+    CHECK(floorMask(grid,1,1,1)==0);
+    CHECK(floorMask(grid,2,2,0)==(North|West|NorthWest));
+    bool rejected=false;
+    try{a2SourceRects(0,0);}catch(const std::invalid_argument&){rejected=true;}
+    CHECK(rejected);
+    std::cout<<"Autotile masks and source rectangles passed\n";
+}
