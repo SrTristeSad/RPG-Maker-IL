@@ -82,5 +82,20 @@ int main(){
     rules.skills[0].damage.success=100;rules.skills[0].damage.critical=false;rules.skills[0].damage.attackPercent=100;rules.enemies[0].combat.elements={{1,200}};
     auto weakParty=createParty(rules,{1});Battle weak(rules,weakParty,1,42);
     CHECK(weak.act(BattleAction::Skill,0,1)&&weak.enemies()[0].hp==440);
+    rules.system.agilityOrder=true;rules.classes[0].base[6]=1;rules.enemies[0].parameters[6]=20;
+    rules.enemies[0].parameters[2]=5;rules.enemies[0].combat.hit=100;rules.classes[0].combat.critical=0;
+    auto slowParty=createParty(rules,{1});Battle ordered(rules,slowParty,1,42);
+    CHECK(ordered.actorTurn()==0&&slowParty.actors[0].battler.hp==99);
+    CHECK(ordered.act(BattleAction::Guard)&&ordered.round()==2&&slowParty.actors[0].battler.hp==98);
+    rules.system.agilityOrder=false;rules.enemies[0].actions={{1,5,EnemyCondition::TurnAtLeast,2}};
+    rules.skills[0].damage.stateId=0;rules.skills[0].damage.attackPercent=0;rules.skills[0].power=30;rules.skills[0].damage.defensePercent=0;
+    auto aiParty=createParty(rules,{1});Battle ai(rules,aiParty,1,42);
+    CHECK(ai.act(BattleAction::Guard)&&aiParty.actors[0].battler.hp==99);
+    CHECK(ai.act(BattleAction::Guard)&&aiParty.actors[0].battler.hp==84);
+    rules.classes[0].base[6]=100;rules.enemies[0].parameters[6]=1;
+    auto escapeParty=createParty(rules,{1});Battle escape(rules,escapeParty,1,42,true);
+    CHECK(escape.canEscape()&&escape.escape()&&escape.result()==BattleResult::Escaped&&escapeParty.gold==0);
+    auto trappedParty=createParty(rules,{1});Battle trapped(rules,trappedParty,1,42);
+    CHECK(!trapped.escape()&&trapped.result()==BattleResult::Ongoing);
     std::cout<<"Battle tests passed\n";
 }

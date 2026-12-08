@@ -79,6 +79,15 @@ void validateDatabase(const Database& db){
         if(e.parameters[0]<1 || !std::all_of(e.parameters.begin(),e.parameters.end(),[](int n){return bounded(n,maxParameter);}) ||
            !bounded(e.exp,maxReward) || !bounded(e.gold,maxReward) || e.skills.size()>maxEnemySkills || e.drops.size()>maxEnemyDrops)
             throw std::invalid_argument("Invalid enemy");
+        if(e.actions.size()>maxEnemyActions)throw std::invalid_argument("Too many enemy actions");
+        for(const auto& action:e.actions){
+            if((action.skillId&&!findSkill(db,action.skillId))||action.rating<1||action.rating>9||
+               static_cast<int>(action.condition)<0||static_cast<int>(action.condition)>3||action.threshold<0||
+               (action.condition==EnemyCondition::HpAtMost&&action.threshold>100)||
+               (action.condition==EnemyCondition::MpAtLeast&&action.threshold>100)||
+               (action.condition==EnemyCondition::TurnAtLeast&&(action.threshold<1||action.threshold>9999))||
+               (action.condition==EnemyCondition::Always&&action.threshold!=0))throw std::invalid_argument("Invalid enemy action");
+        }
         std::set<RecordId> skills;
         for(auto id:e.skills)if(!findSkill(db,id) || !skills.insert(id).second)throw std::invalid_argument("Invalid enemy skill");
         for(const auto& drop:e.drops){

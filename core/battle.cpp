@@ -190,7 +190,7 @@ bool applyState(const Database& db,Battler& b,RecordId id,int turns){
     if(turns==0)b.states.erase(id);else b.states[id]=turns;
     return true;
 }
-Battle::Battle(const Database& db,Party& party,RecordId troopId,std::uint32_t seed):db_(db),party_(party),rng_(seed){
+Battle::Battle(const Database& db,Party& party,RecordId troopId,std::uint32_t seed,bool allowEscape):db_(db),party_(party),rng_(seed),allowEscape_(allowEscape){
     const auto* troop=findTroop(db,troopId);
     if(!troop || party.actors.empty())throw std::invalid_argument("Battle requires troop and party");
     for(const auto& member:troop->members){
@@ -201,7 +201,7 @@ Battle::Battle(const Database& db,Party& party,RecordId troopId,std::uint32_t se
     }
     if(enemies_.empty())throw std::invalid_argument("Troop has no visible enemies");
     for(auto& a:party_.actors)a.battler.guarding=false;
-    evaluate();nextActor();
+    evaluate();if(db_.system.agilityOrder){buildTurnOrder();advanceAgility(false);}else nextActor();
 }
 bool Battle::cannotAct(const Battler& b) const{
     if(!b.alive())return true;
@@ -281,23 +281,102 @@ bool Battle::act(BattleAction action,std::size_t target,RecordId id){
             log_=actor.name+" uses item";break;
         default:return false;
     }
-    evaluate();++actorTurn_;nextActor();return true;
+    evaluate();if(db_.system.agilityOrder)advanceAgility(true);else{++actorTurn_;nextActor();}return true;
+}
+void Battle::enemyAction(std::size_t index){
+    auto& e=enemies_[index];if(cannotAct(e))return;
+    auto allies=partyTargets(party_),opponents=enemyTargets(enemies_);
+    const auto target=firstAlive(allies);if(target==allies.size())return;
+    auto use=[&](RecordId id){
+        if(!id){attack(e,*allies[target],0,false);return true;}
+        const auto* s=findSkill(db_,id);if(!s)return false;
+        const bool hostile=s->scope==SkillScope::OneEnemy||s->scope==SkillScope::AllEnemies;
+        std::size_t selected=target;
+        if(!hostile){
+            selected=firstAlive(opponents);
+            if(s->scope==SkillScope::OneAlly)for(std::size_t i=0;i<opponents.size();++i)
+                if(opponents[i]->alive() && static_cast<long long>(opponents[i]->hp)*opponents[selected]->parameters[0]<static_cast<long long>(opponents[selected]->hp)*opponents[i]->parameters[0])selected=i;
+        }
+        return skill(e,*s,opponents,allies,selected);
+    };
+    bool used=false;
+    if(const auto* def=findEnemy(db_,e.id)){
+        if(def->actions.empty()){
+            for(auto id:def->skills)if(use(id)){used=true;break;}
+        }else{
+            std::vector<const EnemyAction*> options;
+            int total=0;
+            for(const auto& action:def->actions){
+                bool allowed=false;
+                switch(action.condition){
+                    case EnemyCondition::Always:allowed=true;break;
+                    case EnemyCondition::HpAtMost:allowed=static_cast<long long>(e.hp)*100<=static_cast<long long>(e.parameters[0])*action.threshold;break;
+                    case EnemyCondition::MpAtLeast:allowed=e.parameters[1]>0&&static_cast<long long>(e.mp)*100>=static_cast<long long>(e.parameters[1])*action.threshold;break;
+                    case EnemyCondition::TurnAtLeast:allowed=round_>=action.threshold;break;
+                }
+                if(!allowed)continue;
+                if(action.skillId){
+                    const auto* s=findSkill(db_,action.skillId);if(!s||e.mp<s->mpCost||e.tp<s->tpCost)continue;
+                    const bool damage=s->effect==SkillEffect::PhysicalDamage||s->effect==SkillEffect::MagicDamage;
+                    const bool hostile=s->scope==SkillScope::OneEnemy||s->scope==SkillScope::AllEnemies;
+                    if(damage!=hostile)continue;
+                }
+                options.push_back(&action);total+=action.rating;
+            }
+            if(total>0){
+                int ticket=std::uniform_int_distribution<int>(1,total)(rng_);
+                for(const auto* action:options){ticket-=action->rating;if(ticket<=0){used=use(action->skillId);break;}}
+            }
+        }
+    }
+    if(!used)attack(e,*allies[target],0,false);
+    evaluate();
 }
 void Battle::enemyTurn(){
-    auto allies=partyTargets(party_),opponents=enemyTargets(enemies_);
-    for(auto& e:enemies_){
-        if(cannotAct(e))continue;
-        const auto target=firstAlive(allies);if(target==allies.size())break;
-        bool used=false;
-        if(const auto* def=findEnemy(db_,e.id))for(auto id:def->skills){
-            const auto* s=findSkill(db_,id);if(!s)continue;
-            const bool enemy=s->scope==SkillScope::OneEnemy || s->scope==SkillScope::AllEnemies;
-            const auto selected=enemy?target:firstAlive(opponents);
-            if(skill(e,*s,opponents,allies,selected)){used=true;break;}
+    for(std::size_t i=0;i<enemies_.size()&&result_==BattleResult::Ongoing;++i)enemyAction(i);
+}
+void Battle::buildTurnOrder(){
+    turnOrder_.clear();turnCursor_=0;actorTurn_=party_.actors.size();
+    for(std::size_t i=0;i<party_.actors.size();++i)if(party_.actors[i].battler.alive())
+        turnOrder_.push_back({false,i,effectiveParameters(db_,party_.actors[i].battler)[6]});
+    for(std::size_t i=0;i<enemies_.size();++i)if(enemies_[i].alive())
+        turnOrder_.push_back({true,i,effectiveParameters(db_,enemies_[i])[6]});
+    std::stable_sort(turnOrder_.begin(),turnOrder_.end(),[](const Turn& a,const Turn& b){return a.agility>b.agility;});
+}
+void Battle::advanceAgility(bool finishCurrent){
+    if(result_!=BattleResult::Ongoing)return;
+    if(finishCurrent&&turnCursor_<turnOrder_.size())++turnCursor_;
+    actorTurn_=party_.actors.size();
+    // At most one round rollover per call, including when every actor is restricted.
+    bool rolled=false;
+    while(result_==BattleResult::Ongoing){
+        if(turnCursor_>=turnOrder_.size()){
+            if(rolled)return;
+            finishRound();buildTurnOrder();rolled=true;
         }
-        if(!used)attack(e,*allies[target],0,false);
-        evaluate();if(result_!=BattleResult::Ongoing)return;
+        if(turnCursor_>=turnOrder_.size())return;
+        const auto turn=turnOrder_[turnCursor_];
+        if(turn.enemy){
+            // After rollover defer enemy-only continuation until the next explicit advance
+            // if no party member can act, to avoid repeated automatic rounds.
+            if(rolled && std::none_of(party_.actors.begin(),party_.actors.end(),[&](const auto& a){return !cannotAct(a.battler);}))return;
+            enemyAction(turn.index);++turnCursor_;
+        }else if(cannotAct(party_.actors[turn.index].battler))++turnCursor_;
+        else{actorTurn_=turn.index;return;}
     }
+}
+bool Battle::escape(){
+    if(!allowEscape_||result_!=BattleResult::Ongoing||actorTurn_>=party_.actors.size()||cannotAct(party_.actors[actorTurn_].battler))return false;
+    long long allyAgility=0,enemyAgility=0;int allies=0,enemies=0;
+    for(const auto& a:party_.actors)if(a.battler.alive()){allyAgility+=effectiveParameters(db_,a.battler)[6];++allies;}
+    for(const auto& e:enemies_)if(e.alive()){enemyAgility+=effectiveParameters(db_,e)[6];++enemies;}
+    const long long ally=allyAgility/std::max(1,allies),enemy=enemyAgility/std::max(1,enemies);
+    const int chance=static_cast<int>(std::clamp(50*ally/std::max(1LL,enemy)+10LL*escapeAttempts_,5LL,100LL));
+    if(roll(chance)){result_=BattleResult::Escaped;log_="Escaped!";cleanup();return true;}
+    escapeAttempts_=std::min(escapeAttempts_+1,10);
+    if(db_.system.agilityOrder)advanceAgility(true);else{++actorTurn_;nextActor();}
+    if(result_==BattleResult::Ongoing)log_="Escape failed";
+    return true;
 }
 void Battle::finishRound(){
     auto update=[](Battler& b){
@@ -318,7 +397,7 @@ void Battle::nextActor(){
         while(actorTurn_<party_.actors.size() && cannotAct(party_.actors[actorTurn_].battler))++actorTurn_;
     }
 }
-void Battle::advanceRestrictedRound(){if(result_==BattleResult::Ongoing && actorTurn_>=party_.actors.size())nextActor();}
+void Battle::advanceRestrictedRound(){if(result_==BattleResult::Ongoing && actorTurn_>=party_.actors.size()){if(db_.system.agilityOrder)advanceAgility(false);else nextActor();}}
 void Battle::evaluate(){
     if(result_!=BattleResult::Ongoing)return;
     if(std::none_of(party_.actors.begin(),party_.actors.end(),[](const auto& a){return a.battler.alive();})){
@@ -333,7 +412,10 @@ void Battle::evaluate(){
         party_.gold=std::min(maxMoney,party_.gold+gold);party_.gainExperience(db_,exp);
         log_="Victory! EXP "+std::to_string(exp)+" / Gold "+std::to_string(gold);
     }
-    if(result_!=BattleResult::Ongoing)for(auto& a:party_.actors){
+    if(result_!=BattleResult::Ongoing)cleanup();
+}
+void Battle::cleanup(){
+    for(auto& a:party_.actors){
         a.battler.guarding=false;
         for(auto it=a.battler.states.begin();it!=a.battler.states.end();){
             const auto* state=findState(db_,it->first);

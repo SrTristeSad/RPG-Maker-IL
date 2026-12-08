@@ -81,6 +81,14 @@ struct EnemyDrop {
     RecordId id=0;
     int denominator=1; // 1 in denominator chance
 };
+enum class EnemyCondition { Always, HpAtMost, MpAtLeast, TurnAtLeast };
+struct EnemyAction {
+    RecordId skillId=0; // zero: basic attack
+    int rating=5;
+    EnemyCondition condition=EnemyCondition::Always;
+    int threshold=0;
+};
+constexpr std::size_t maxEnemyActions=32;
 struct EnemyRecord {
     RecordId id=0;
     std::string name;
@@ -89,6 +97,7 @@ struct EnemyRecord {
     std::vector<RecordId> skills;
     std::vector<EnemyDrop> drops;
     CombatTraits combat;
+    std::vector<EnemyAction> actions;
 };
 struct TroopMember {
     RecordId enemyId=0;
@@ -118,6 +127,7 @@ struct SystemSettings {
     int startingGold=0;
     bool encountersEnabled=true;
     bool showEnemyHP=true;
+    bool agilityOrder=false;
     std::array<std::string,static_cast<std::size_t>(Term::Count)> terms{
         "Lv","HP","MP","TP","Attack","Guard","Skill","Item","Gold","Round","(none)"};
 };

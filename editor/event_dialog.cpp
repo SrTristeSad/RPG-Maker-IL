@@ -98,15 +98,15 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
         index->setEnabled((k>=2 && k<=7)||k==11||k==12||k==13||k==15||k==17||k>=20);
         value->setEnabled((k>=2 && k<=7)||k==10||k==12||(k>=15&&k!=23));
         index->setRange(k>=21&&k<=24?0:1,k==5?4:il::maxGameValues);
-        extra->setEnabled(k==21||k==25);extra->setRange(0,k==25?4:1);
+        extra->setEnabled(k==15||k==21||k==25);extra->setRange(0,k==25?4:1);
         const bool boolean=k==2||k==5||k==6||k==19||k==20;
         value->setRange(boolean||k==18?0:(k==10||k==15)?1:k==17?-99:-il::maxGameNumber,boolean?1:k==10?60000:k==15?il::maxGameValues:k==17?99:il::maxGameNumber);
         if(k==24)value->setRange(-il::maxGameValues,il::maxGameValues);
         if(k==25)value->setRange(0,il::maxGameValues);
         if(k==26||k==27)value->setRange(-99,99);
-        extra->setToolTip(k==25?"0 weapon, 1 shield, 2 head, 3 body, 4 accessory":"1 permits knockout; 0 leaves at least 1 HP");
+        extra->setToolTip(k==15?"1 allows escape; 0 forbids":k==25?"0 weapon, 1 shield, 2 head, 3 body, 4 accessory":"1 permits knockout; 0 leaves at least 1 HP");
         index->setToolTip(k>=20&&k<=25?"Actor ID; 0 = active party for HP/MP/recovery/state":k==15?"Troop ID from Database":"Switch, variable or common event ID");
-        value->setToolTip(k==20?"1 add, 0 remove":k==24?"Positive state ID adds; negative removes":k==25?"Equipment ID; 0 unequip":k==19?"0 = buy/sell, 1 = purchase only":k==15?"Result variable ID: 1 victory, 2 defeat, 0 error":"Command value");
+        value->setToolTip(k==20?"1 add, 0 remove":k==24?"Positive state ID adds; negative removes":k==25?"Equipment ID; 0 unequip":k==19?"0 = buy/sell, 1 = purchase only":k==15?"Result variable ID: 1 victory, 2 defeat, 3 escape, 0 error":"Command value");
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);

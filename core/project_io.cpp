@@ -239,7 +239,8 @@ std::string encodeProject(const ProjectDocument& d) {
     Json enemies=Json::array(),troops=Json::array(),states=Json::array();
     for(const auto& e:d.database.enemies){
         Json drops=Json::array();for(const auto& drop:e.drops)drops.push_back(Json::array({static_cast<int>(drop.kind),drop.id,drop.denominator}));
-        enemies.push_back(Json{{"id",e.id},{"name",e.name},{"parameters",e.parameters},{"exp",e.exp},{"gold",e.gold},{"skills",e.skills},{"drops",std::move(drops)},{"combat",encodeCombat(e.combat)}});
+        Json actions=Json::array();for(const auto& a:e.actions)actions.push_back(Json::array({a.skillId,a.rating,static_cast<int>(a.condition),a.threshold}));
+        enemies.push_back(Json{{"id",e.id},{"name",e.name},{"parameters",e.parameters},{"exp",e.exp},{"gold",e.gold},{"skills",e.skills},{"drops",std::move(drops)},{"combat",encodeCombat(e.combat)},{"actions",std::move(actions)}});
     }
     for(const auto& troop:d.database.troops){
         Json members=Json::array();for(const auto& m:troop.members)members.push_back(Json::array({m.enemyId,m.x,m.y,m.hidden}));
@@ -267,7 +268,7 @@ std::string encodeProject(const ProjectDocument& d) {
     };
     root["database"]["types"]=Json{{"elements",encodeTypes(d.database.elements)},{"weapons",encodeTypes(d.database.weaponTypes)},{"armors",encodeTypes(d.database.armorTypes)}};
     root["database"]["system"]=Json{{"startingGold",d.database.system.startingGold},{"encountersEnabled",d.database.system.encountersEnabled},
-        {"showEnemyHP",d.database.system.showEnemyHP},{"terms",d.database.system.terms}};
+        {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"terms",d.database.system.terms}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -518,6 +519,13 @@ ProjectDocument decodeProject(std::string_view text) {
                 if(!drop.is_array()||drop.size()!=3)throw std::invalid_argument("Invalid enemy drop");
                 e.drops.push_back({static_cast<DropKind>(integer(drop.at(0),2)),static_cast<RecordId>(integer(drop.at(1),maxRecordId)),static_cast<int>(integer(drop.at(2),1000))});
             }
+            if(row.contains("actions")){
+                const auto& actions=row.at("actions");if(!actions.is_array()||actions.size()>maxEnemyActions)throw std::invalid_argument("Invalid enemy actions");
+                for(const auto& a:actions){
+                    if(!a.is_array()||a.size()!=4)throw std::invalid_argument("Invalid enemy action");
+                    e.actions.push_back({static_cast<RecordId>(integer(a.at(0),maxRecordId)),static_cast<int>(integer(a.at(1),9)),static_cast<EnemyCondition>(integer(a.at(2),3)),static_cast<int>(integer(a.at(3),9999))});
+                }
+            }
             e.combat=readCombat(row);result.database.enemies.push_back(std::move(e));
         }
         if(db.contains("troops"))for(const auto& row:readList("troops")){
@@ -552,6 +560,7 @@ ProjectDocument decodeProject(std::string_view text) {
             settings.startingGold=number(system,"startingGold",maxReward);
             settings.encountersEnabled=system.at("encountersEnabled").get<bool>();
             settings.showEnemyHP=system.at("showEnemyHP").get<bool>();
+            if(system.contains("agilityOrder"))settings.agilityOrder=system.at("agilityOrder").get<bool>();
             const auto& terms=system.at("terms");
             if(!terms.is_array()||terms.size()!=settings.terms.size())throw std::invalid_argument("Invalid terms list");
             for(std::size_t i=0;i<settings.terms.size();++i)settings.terms[i]=terms.at(i).get<std::string>();

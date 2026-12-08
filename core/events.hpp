@@ -78,7 +78,7 @@ bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell cell,const G
 constexpr std::size_t maxScriptBytes=8192;
 // Returns an empty string on success or a diagnostic on failure.
 using ScriptRunner=std::string(*)(std::string_view,GameState&,EventId);
-struct BattleRequest {int troopId,resultVariable;};
+struct BattleRequest {int troopId,resultVariable;bool allowEscape=false;};
 struct ShopRequest {std::vector<ShopGood> goods;bool purchaseOnly=false;};
 struct EventSequence {
     explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}

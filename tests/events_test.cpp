@@ -131,5 +131,7 @@ int main(){
     actorSeq.begin(control);CHECK(handled==2&&!actorSeq.active());
     control.pages[0].trigger=EventTrigger::Parallel;rejected=false;
     try{validateEvents({control},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    encounter.pages[0].commands[0].extra=1;battleSeq.begin(encounter);
+    CHECK(battleSeq.battleRequest&&battleSeq.battleRequest->allowEscape&&battleSeq.finishBattle(3)&&battleSeq.state.variables[10]==3);
     std::cout<<"Event tests passed\n";
 }

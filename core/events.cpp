@@ -150,7 +150,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                         for(const auto& g:command.goods)if(static_cast<int>(g.kind)<0 || static_cast<int>(g.kind)>2 || !g.id || g.id>maxRecordId || g.price < -1 || g.price>maxItemPrice || !seen.emplace(g.kind,g.id).second)throw std::invalid_argument("Invalid shop good");
                         break;
                     }
-                    case CommandKind::Battle:if(!validIndex(command.index) || !validIndex(command.value))throw std::invalid_argument("Invalid battle troop or result variable");break;
+                    case CommandKind::Battle:if(!validIndex(command.index) || !validIndex(command.value) || (command.extra!=0&&command.extra!=1))throw std::invalid_argument("Invalid battle troop, result variable or escape flag");break;
                     case CommandKind::Script:if(command.text.empty())throw std::invalid_argument("Empty Lua script");break;
                     case CommandKind::CallCommon:if(!findCommon(common,command.index))throw std::invalid_argument("Unknown common event");break;
                     default:throw std::invalid_argument("Invalid event command");
@@ -274,7 +274,7 @@ void EventSequence::advance(){
             case CommandKind::ChangeGold:case CommandKind::ChangeItem:case CommandKind::ChangeExp:
                 if(!rewardHandler || !rewardHandler(c)){message="Unable to apply party command.";cursor_=commands_.size();}
                 break;
-            case CommandKind::Battle:battleRequest=BattleRequest{c.index,c.value};break;
+            case CommandKind::Battle:battleRequest=BattleRequest{c.index,c.value,c.extra!=0};break;
             case CommandKind::Shop:shopRequest=ShopRequest{c.goods,c.value!=0};break;
             case CommandKind::Script:{
                 const auto error=script_?script_(c.text,gameState(),event_):std::string("Lua script runner unavailable");
@@ -289,7 +289,7 @@ void EventSequence::advance(){
 }
 bool EventSequence::finishShop(){if(!shopRequest)return false;shopRequest.reset();advance();return true;}
 bool EventSequence::finishBattle(int result){
-    if(!battleRequest || result<0 || result>2)return false;
+    if(!battleRequest || result<0 || result>3)return false;
     const auto index=battleRequest->resultVariable;
     if(validIndex(index))gameState().variables[index]=result;
     battleRequest.reset();advance();return true;

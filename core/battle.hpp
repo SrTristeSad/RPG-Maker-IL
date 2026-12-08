@@ -47,11 +47,11 @@ struct Party {
 Party createParty(const Database& db,const std::vector<RecordId>& ids);
 Parameters effectiveParameters(const Database& db,const Battler& battler);
 bool applyState(const Database& db,Battler& battler,RecordId id,int turns);
-enum class BattleResult { Ongoing, Victory, Defeat };
+enum class BattleResult { Ongoing, Victory, Defeat, Escaped };
 enum class BattleAction { Attack, Guard, Skill, Item };
 class Battle {
 public:
-    Battle(const Database& db,Party& party,RecordId troopId,std::uint32_t seed=1);
+    Battle(const Database& db,Party& party,RecordId troopId,std::uint32_t seed=1,bool allowEscape=false);
     BattleResult result() const noexcept {return result_;}
     const std::vector<Battler>& enemies() const noexcept {return enemies_;}
     const std::vector<TroopMember>& members() const noexcept {return members_;}
@@ -60,6 +60,8 @@ public:
     int round() const noexcept {return round_;}
     bool act(BattleAction action,std::size_t target=0,RecordId id=0);
     void advanceRestrictedRound();
+    bool canEscape() const noexcept {return allowEscape_;}
+    bool escape();
 private:
     const Database& db_;
     Party& party_;
@@ -70,6 +72,15 @@ private:
     std::size_t actorTurn_=0;
     int round_=1;
     std::string log_;
+    bool allowEscape_=false;
+    int escapeAttempts_=0;
+    struct Turn {bool enemy;std::size_t index;int agility;};
+    std::vector<Turn> turnOrder_;
+    std::size_t turnCursor_=0;
+    void buildTurnOrder();
+    void advanceAgility(bool finishCurrent);
+    void enemyAction(std::size_t index);
+    void cleanup();
     bool cannotAct(const Battler& b) const;
     bool attack(Battler& source,Battler& target,int power,bool magical,RecordId element=0,const DamageSettings& settings=DamageSettings{});
     bool roll(int percent);

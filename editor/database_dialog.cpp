@@ -218,6 +218,36 @@ std::array<QSpinBox*,8> parameterFields(QFormLayout* form,const il::Parameters& 
     for(int i=0;i<8;++i){fields[i]=number(i==0 && positiveHP?1:0,maximum,values[i]);form->addRow(parameterLabels[i],fields[i]);}
     return fields;
 }
+bool editEnemyActions(QWidget* parent,std::vector<il::EnemyAction>& actions,const il::Database& db){
+    auto staged=actions;QDialog dialog(parent);dialog.setWindowTitle("Enemy Actions");dialog.resize(580,420);
+    auto* layout=new QVBoxLayout(&dialog);layout->addWidget(new QLabel("Weighted actions override the legacy skill list. Empty = legacy."));
+    auto* list=new QListWidget;layout->addWidget(list,1);
+    const char* conditions[]={"Always","HP <= %","MP >= %","Turn >="};
+    auto rebuild=[&](int row){
+        list->clear();for(const auto& a:staged){
+            const auto* skill=il::findSkill(db,a.skillId);
+            list->addItem(QStringLiteral("%1 | rating %2 | %3 %4").arg(skill?str(skill->name):QStringLiteral("Attack")).arg(a.rating)
+                .arg(QString::fromLatin1(conditions[static_cast<int>(a.condition)])).arg(a.threshold));
+        }if(row>=0&&row<list->count())list->setCurrentRow(row);
+    };
+    auto configure=[&](il::EnemyAction& a){
+        QDialog sub(&dialog);sub.setWindowTitle("Action");auto* box=new QVBoxLayout(&sub);auto* form=new QFormLayout;box->addLayout(form);
+        auto* skill=new QComboBox;skill->addItem("Basic Attack",0u);for(const auto& s:db.skills)skill->addItem(str(s.name),static_cast<quint32>(s.id));skill->setCurrentIndex(skill->findData(static_cast<quint32>(a.skillId)));
+        auto* rating=number(1,9,a.rating);auto* condition=new QComboBox;condition->addItems({"Always","HP at most (%)","MP at least (%)","Turn at least"});condition->setCurrentIndex(static_cast<int>(a.condition));
+        auto* threshold=number(0,9999,a.threshold);
+        auto update=[&]{const int c=condition->currentIndex();threshold->setEnabled(c!=0);threshold->setRange(c==3?1:0,c==0?0:c==3?9999:100);};
+        QObject::connect(condition,&QComboBox::currentIndexChanged,&sub,[&](int){update();});update();
+        form->addRow("Action",skill);form->addRow("Rating",rating);form->addRow("Condition",condition);form->addRow("Threshold",threshold);
+        if(!acceptDialog(sub,box))return false;
+        a={skill->currentData().toUInt(),rating->value(),static_cast<il::EnemyCondition>(condition->currentIndex()),threshold->value()};return true;
+    };
+    auto* row=new QHBoxLayout;layout->addLayout(row);auto* add=new QPushButton("Add");auto* edit=new QPushButton("Edit");auto* remove=new QPushButton("Remove");
+    for(auto* b:{add,edit,remove})row->addWidget(b);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{if(staged.size()>=il::maxEnemyActions)return;il::EnemyAction a;if(configure(a)){staged.push_back(a);rebuild(static_cast<int>(staged.size()-1));}});
+    QObject::connect(edit,&QPushButton::clicked,&dialog,[&]{int i=list->currentRow();if(i>=0&&configure(staged[i]))rebuild(i);});
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{int i=list->currentRow();if(i>=0){staged.erase(staged.begin()+i);rebuild(i);}});
+    rebuild(0);if(!acceptDialog(dialog,layout))return false;actions=std::move(staged);return true;
+}
 bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
     QDialog dialog(parent);dialog.setWindowTitle("Enemy");dialog.resize(680,600);
     auto* layout=new QVBoxLayout(&dialog);auto* tabs=new QTabWidget;layout->addWidget(tabs);
@@ -235,6 +265,8 @@ bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
         item->setData(Qt::UserRole,static_cast<quint32>(s.id));
         item->setCheckState(std::find(enemy.skills.begin(),enemy.skills.end(),s.id)!=enemy.skills.end()?Qt::Checked:Qt::Unchecked);
     }
+    auto actionRules=enemy.actions;auto* rulesButton=new QPushButton("Action Patterns...");actionLayout->addWidget(rulesButton);
+    QObject::connect(rulesButton,&QPushButton::clicked,&dialog,[&]{editEnemyActions(&dialog,actionRules,db);});
     tabs->addTab(actions,"Skills");
     auto* rewards=new QWidget;auto* rewardForm=new QGridLayout(rewards);
     rewardForm->addWidget(new QLabel("Type"),0,0);rewardForm->addWidget(new QLabel("Drop"),0,1);rewardForm->addWidget(new QLabel("Chance 1/N"),0,2);
@@ -258,7 +290,7 @@ bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
     tabs->addTab(rewards,"Drops");
     if(!acceptDialog(dialog,layout))return false;
     enemy.name=utf8(name->text().trimmed());for(int i=0;i<8;++i)enemy.parameters[i]=fields[i]->value();
-    enemy.combat=std::move(combat);enemy.exp=exp->value();enemy.gold=gold->value();enemy.skills.clear();enemy.drops.clear();
+    enemy.combat=std::move(combat);enemy.exp=exp->value();enemy.gold=gold->value();enemy.skills.clear();enemy.drops.clear();enemy.actions=std::move(actionRules);
     for(int i=0;i<skills->count();++i)if(skills->item(i)->checkState()==Qt::Checked)enemy.skills.push_back(skills->item(i)->data(Qt::UserRole).toUInt());
     for(int i=0;i<3;++i)if(kind[i]->currentIndex()!=0)enemy.drops.push_back({static_cast<il::DropKind>(kind[i]->currentIndex()-1),record[i]->currentData().toUInt(),chance[i]->value()});
     return true;
@@ -426,6 +458,7 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
     auto* encounters=new QCheckBox;encounters->setChecked(staged.system.encountersEnabled);
     auto* hp=new QCheckBox;hp->setChecked(staged.system.showEnemyHP);
     form2->addRow("Enable random encounters",encounters);form2->addRow("Show enemy HP gauges",hp);
+    auto* agility=new QCheckBox;agility->setChecked(staged.system.agilityOrder);form2->addRow("Agility-based turn order",agility);
     tabs->addTab(system2,"System 2");
     auto editType=[](QWidget* parent,il::TypeRecord& type,const il::Database&){
         QDialog sub(parent);sub.setWindowTitle("Type");auto* layout=new QVBoxLayout(&sub);
@@ -447,13 +480,13 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
-        auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();
+        auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();next.system.agilityOrder=agility->isChecked();
         for(std::size_t i=0;i<entries.size();++i)next.system.terms[i]=utf8(entries[i]->text().trimmed());
         try{il::validateDatabase(next);auto candidate=document;candidate.database=next;candidate.commonEvents=common;candidate.properties=properties;
             il::validateEvents(candidate.events,il::mapInfos(candidate),candidate.commonEvents);il::validateRpgReferences(candidate);}
         catch(const std::exception& error){QMessageBox::warning(&dialog,"Database",QString::fromUtf8(error.what()));return;}
         changed=changed || next.system.startingGold!=staged.system.startingGold || next.system.encountersEnabled!=staged.system.encountersEnabled ||
-            next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.terms!=staged.system.terms;
+            next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.agilityOrder!=staged.system.agilityOrder || next.system.terms!=staged.system.terms;
         staged=std::move(next);dialog.accept();
     });
     if(dialog.exec()!=QDialog::Accepted || !changed)return false;

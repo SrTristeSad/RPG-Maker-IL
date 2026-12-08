@@ -95,10 +95,12 @@ int main() {
     doc.commonEvents[0].commands.push_back(shop);
     doc.database.classes[0].combat.hit=90;doc.database.enemies[0].combat.elements={{1,50}};
     doc.database.skills[0].damage.variance=20;doc.database.skills[0].damage.stateId=1;
+    doc.database.system.agilityOrder=true;doc.database.enemies[0].actions={{1,7,il::EnemyCondition::HpAtMost,50}};
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.system.agilityOrder&&decoded.database.enemies[0].actions[0].rating==7&&decoded.database.enemies[0].actions[0].threshold==50);
     CHECK(decoded.database.classes[0].combat.hit==90 && decoded.database.enemies[0].combat.elements[0].percent==50);
     CHECK(decoded.database.skills[0].damage.variance==20 && decoded.database.skills[0].damage.stateId==1);
     CHECK(decoded.commonEvents[0].commands[2].kind==il::CommandKind::ChangeHP && decoded.commonEvents[0].commands[2].index==0 && decoded.commonEvents[0].commands[2].extra==1);
