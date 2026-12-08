@@ -51,6 +51,7 @@ void validateDocument(const ProjectDocument& d) {
     validateSheets(d.sheets);
     const auto infos=mapInfos(d);
     validateMapCatalog(infos,d.nextMapId);
+    validateEvents(d.events,infos);
     if(d.playerStart) {
         const auto& start=*d.playerStart;
         bool valid=false;
@@ -171,6 +172,14 @@ std::string encodeProject(const ProjectDocument& d) {
     root["tileProperties"]=std::move(properties);
     if(d.playerStart) root["playerStart"]=Json::array({d.playerStart->map,d.playerStart->cell.x,d.playerStart->cell.y});
     if(!d.characterPng.empty()) root["characterPng"]=toHex(d.characterPng);
+    Json events=Json::array();
+    for(const auto& e:d.events){
+        Json record={{"id",e.id},{"map",e.map},{"x",e.cell.x},{"y",e.cell.y},{"name",e.name},
+                     {"trigger",static_cast<int>(e.trigger)},{"solid",e.solid},{"message",e.message}};
+        if(e.transfer)record["transfer"]=Json::array({e.transfer->map,e.transfer->cell.x,e.transfer->cell.y});
+        events.push_back(std::move(record));
+    }
+    root["events"]=std::move(events);
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -252,6 +261,26 @@ ProjectDocument decodeProject(std::string_view text) {
             {static_cast<int>(integer(start.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(start.at(2),MapGrid::maxDimension-1))}};
     }
     if(root.contains("characterPng")) result.characterPng=fromHex(root.at("characterPng").get_ref<const std::string&>());
+    if(root.contains("events")){
+        const auto& records=root.at("events");
+        if(!records.is_array() || records.size()>maxEvents)throw std::invalid_argument("Invalid events list");
+        for(const auto& record:records){
+            MapEvent event{
+                static_cast<EventId>(integer(record.at("id"),std::numeric_limits<EventId>::max())),
+                static_cast<MapId>(integer(record.at("map"),maxMapId)),
+                {static_cast<int>(integer(record.at("x"),MapGrid::maxDimension-1)),static_cast<int>(integer(record.at("y"),MapGrid::maxDimension-1))},
+                record.at("name").get<std::string>(),
+                static_cast<EventTrigger>(integer(record.at("trigger"),1)),
+                record.at("solid").get<bool>(),record.at("message").get<std::string>(),{}};
+            if(record.contains("transfer")){
+                const auto& tr=record.at("transfer");
+                if(!tr.is_array() || tr.size()!=3)throw std::invalid_argument("Invalid transfer");
+                event.transfer=PlayerStart{static_cast<MapId>(integer(tr.at(0),maxMapId)),
+                    {static_cast<int>(integer(tr.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(tr.at(2),MapGrid::maxDimension-1))}};
+            }
+            result.events.push_back(std::move(event));
+        }
+    }
     validateDocument(result);
     return result;
 }

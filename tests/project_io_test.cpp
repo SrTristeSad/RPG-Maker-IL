@@ -59,10 +59,12 @@ int main() {
     doc.nextMapId=3;
     doc.playerStart=il::PlayerStart{2,{2,3}};
     doc.characterPng=sizedHeader(std::string("\0\0\0\x60\0\0\0\x80",8));
+    doc.events.push_back({1,2,{1,1},"NPC",il::EventTrigger::Action,true,"Hello",il::PlayerStart{1,{0,0}}});
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.events.size()==1 && decoded.events[0].message=="Hello" && decoded.events[0].transfer && decoded.events[0].transfer->map==1);
     CHECK(decoded.playerStart && decoded.playerStart->map==2 && decoded.playerStart->cell.x==2 && decoded.playerStart->cell.y==3);
     CHECK(decoded.characterPng==doc.characterPng);
     CHECK(decoded.initialMapName=="World" && decoded.nextMapId==3 && decoded.maps.size()==1);

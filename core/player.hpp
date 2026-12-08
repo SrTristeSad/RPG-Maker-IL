@@ -16,6 +16,7 @@ public:
     explicit Player(Cell start):cell_(start),previous_(start){}
     Cell cell() const noexcept {return cell_;}
     Direction facing() const noexcept {return facing_;}
+    void face(Direction direction) noexcept {if(!moving() && directionBit(direction))facing_=direction;}
     bool moving() const noexcept {return elapsed_<stepTime;}
     int animationColumn() const noexcept {return moving()?walkingColumn(true,elapsed_):1;}
     float visualX() const noexcept;

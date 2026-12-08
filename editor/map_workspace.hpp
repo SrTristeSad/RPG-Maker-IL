@@ -3,6 +3,7 @@
 #include "tileset.hpp"
 #include "tile_properties.hpp"
 #include "map_catalog.hpp"
+#include "events.hpp"
 #include <QImage>
 #include <array>
 #include <QWidget>
@@ -26,6 +27,7 @@ public:
     std::function<void(il::MapId)> mapSelected;
     void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);
     void notifyChange();
+    void setEvents(const std::vector<il::MapEvent>& events,il::MapId map);
     bool editProperties(il::TileProperties& properties);
     using SheetImages = std::array<QImage,9>;
     static SheetImages decodeSheets(const il::TilesetSheets& sheets);

@@ -95,7 +95,7 @@ void drawTile(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,int x,int
     // Diagnostic color for unavailable graphics; no proprietary assets.
     solid(r,dest,static_cast<Uint8>(70+(id*47u)%130),static_cast<Uint8>(70+(id*79u)%130),static_cast<Uint8>(70+(id*23u)%130));
 }
-void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize) {
+void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence) {
     auto camera=player?il::followCamera(player->visualX(),player->visualY(),map.width(),map.height(),tileSize,viewW,viewH):il::Camera{0,0};
     camera.x=std::floor(camera.x);camera.y=std::floor(camera.y);
     require(SDL_SetRenderDrawColor(r,24,28,32,255));require(SDL_RenderClear(r));
@@ -113,6 +113,10 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
                     for(int q=0;q<4;++q)if(mask&(1u<<q))solid(r,{dest.x+(q%2)*24,dest.y+(q/2)*24,24,24},0,0,0,96);
                 }
             }
+        }
+        if(pass==0)for(const auto& e:events)if(e.map==mapId && e.solid){
+            const float x=e.cell.x*48-camera.x,y=e.cell.y*48-camera.y;
+            solid(r,{x+12,y+16,24,28},80,145,180);solid(r,{x+15,y+3,18,18},220,184,145);
         }
         if(pass==0 && player){
             const float x=player->visualX()*48-camera.x,y=player->visualY()*48-camera.y;
@@ -133,6 +137,21 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
             }
         }
     }
+    if(!sequence.message.empty()){
+        solid(r,{16,viewH-154,viewW-32,138},16,24,36,240);
+        require(SDL_SetRenderDrawColor(r,245,245,245,255));
+        // SDL debug font is a temporary ASCII-only renderer.
+        std::string line;int row=0;
+        auto flush=[&]{if(row<12)require(SDL_RenderDebugText(r,28,viewH-140+row*9,line.c_str()));line.clear();++row;};
+        for(unsigned char ch:sequence.message){
+            if(ch=='\n'){flush();continue;}
+            if((ch&0xc0)==0x80)continue;
+            line+=ch>=32 && ch<127?static_cast<char>(ch):'?';
+            if(line.size()>=92)flush();
+        }
+        if(!line.empty())flush();
+        require(SDL_RenderDebugText(r,28,viewH-25,"Enter / Space: continue"));
+    }
     require(SDL_RenderPresent(r));
 }
 il::ProjectDocument sampleProject(){
@@ -146,6 +165,11 @@ il::ProjectDocument sampleProject(){
     constexpr unsigned char character[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,24,0,0,0,32,1,0,0,0,0,32,37,133,149,0,0,0,139,73,68,65,84,120,1,1,128,0,127,255,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,116,180,47,209,171,101,191,235,0,0,0,0,73,69,78,68,174,66,96,130};
     d.characterPng=std::string(reinterpret_cast<const char*>(character),sizeof(character));
     d.playerStart=il::PlayerStart{il::initialMapId,{0,0}};
+    d.events.push_back({1,1,{2,0},"Guide",il::EventTrigger::Action,true,"Welcome!",{}});
+    d.maps.push_back({2,1,"Interior",il::MapGrid(5,5)});
+    for(int y=0;y<5;++y)for(int x=0;x<5;++x)d.maps.back().grid.setTile(x,y,0,1);
+    d.nextMapId=3;
+    d.events.push_back({2,1,{1,1},"Door",il::EventTrigger::Touch,false,"",il::PlayerStart{2,{0,0}}});
     return d;
 }
 }
@@ -162,12 +186,14 @@ int main(int argc,char** argv){
             if(consumed!=std::string_view(argv[2]).size() || raw>il::maxMapId || !raw)throw std::invalid_argument("Invalid map ID");
             mapId=static_cast<il::MapId>(raw);
         }
-        const il::MapGrid* map=&document.map;
-        if(mapId!=il::initialMapId){
-            const auto it=std::find_if(document.maps.begin(),document.maps.end(),[&](const auto& m){return m.id==mapId;});
+        const auto findMap=[&](il::MapId id)->const il::MapGrid*{
+        if(id==il::initialMapId)return &document.map;
+        {
+            const auto it=std::find_if(document.maps.begin(),document.maps.end(),[&](const auto& m){return m.id==id;});
             if(it==document.maps.end())throw std::invalid_argument("Unknown map ID");
-            map=&it->grid;
-        }
+            return &it->grid;
+        }};
+        const il::MapGrid* map=findMap(mapId);
         if(smoke){SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");SDL_SetHint(SDL_HINT_RENDER_DRIVER,"software");}
         require(SDL_Init(SDL_INIT_VIDEO));SDLSession session;
         SDL_Window* rawWindow=nullptr;SDL_Renderer* rawRenderer=nullptr;
@@ -188,29 +214,73 @@ int main(int argc,char** argv){
             if(!passable)throw std::runtime_error("Configured player start is blocked");
             player.emplace(cell);
         } else if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
+        il::EventSequence sequence;
         if(smoke){
             if(!player || !player->step(*map,document.properties,il::Direction::Right))return 5;
             player->update(1.0f);
             if(player->cell().x!=1 || player->moving())return 6;
+            const auto* guide=il::actionEvent(document.events,mapId,player->cell(),player->facing());
+            if(!guide || !il::eventBlocks(document.events,mapId,{2,0}))return 7;
+            sequence.begin(*guide);
+            if(sequence.message!="Welcome!")return 8;
+        }
+        const auto transfer=[&](il::PlayerStart target){
+            const auto* destination=findMap(target.map);
+            bool passable=false;
+            for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
+                if(il::tilePassable(*destination,document.properties,target.cell.x,target.cell.y,dir))passable=true;
+            if(!passable || il::eventBlocks(document.events,target.map,target.cell)){
+                sequence.message="Transfer destination is blocked.";return;
+            }
+            mapId=target.map;map=destination;player.emplace(target.cell);
+        };
+        if(smoke){
+            sequence.dismissMessage();
+            const auto* door=il::eventAt(document.events,mapId,{1,1});
+            if(!door)return 9;
+            sequence.begin(*door);
+            if(auto target=sequence.takeTransfer())transfer(*target);
+            if(mapId!=2 || !player || player->cell().x!=0)return 10;
+            sequence.message="Welcome!";
         }
         bool running=true;
         auto last=SDL_GetTicks();
         do{
-            SDL_Event event;
+            SDL_Event event;bool action=false;
             while(SDL_PollEvent(&event)){
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE))running=false;
+                if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && (event.key.key==SDLK_RETURN || event.key.key==SDLK_SPACE || event.key.key==SDLK_Z))action=true;
             }
             const auto now=SDL_GetTicks();
             if(player){
+                const bool wasMoving=player->moving();
                 player->update(std::min(0.1f,static_cast<float>(now-last)/1000.f));
-                const auto* keys=SDL_GetKeyboardState(nullptr);
-                if(keys[SDL_SCANCODE_DOWN]||keys[SDL_SCANCODE_S])player->step(*map,document.properties,il::Direction::Down);
-                else if(keys[SDL_SCANCODE_LEFT]||keys[SDL_SCANCODE_A])player->step(*map,document.properties,il::Direction::Left);
-                else if(keys[SDL_SCANCODE_RIGHT]||keys[SDL_SCANCODE_D])player->step(*map,document.properties,il::Direction::Right);
-                else if(keys[SDL_SCANCODE_UP]||keys[SDL_SCANCODE_W])player->step(*map,document.properties,il::Direction::Up);
+                if(wasMoving && !player->moving()){
+                    if(const auto* e=il::eventAt(document.events,mapId,player->cell());e && e->trigger==il::EventTrigger::Touch)sequence.begin(*e);
+                }
+                const bool busy=sequence.active();
+                if(action && !sequence.message.empty())sequence.dismissMessage();
+                else if(action && !busy && !player->moving())
+                    if(const auto* e=il::actionEvent(document.events,mapId,player->cell(),player->facing()))sequence.begin(*e);
+                if(auto target=sequence.takeTransfer())transfer(*target);
+                if(!busy && !action && !sequence.active() && !player->moving()){
+                    const auto* keys=SDL_GetKeyboardState(nullptr);
+                    std::optional<il::Direction> dir;
+                    if(keys[SDL_SCANCODE_DOWN]||keys[SDL_SCANCODE_S])dir=il::Direction::Down;
+                    else if(keys[SDL_SCANCODE_LEFT]||keys[SDL_SCANCODE_A])dir=il::Direction::Left;
+                    else if(keys[SDL_SCANCODE_RIGHT]||keys[SDL_SCANCODE_D])dir=il::Direction::Right;
+                    else if(keys[SDL_SCANCODE_UP]||keys[SDL_SCANCODE_W])dir=il::Direction::Up;
+                    if(dir){
+                        player->face(*dir);
+                        const auto next=il::adjacentCell(player->cell(),*dir);
+                        if(il::eventBlocks(document.events,mapId,next)){
+                            if(const auto* e=il::eventAt(document.events,mapId,next);e && e->trigger==il::EventTrigger::Touch)sequence.begin(*e);
+                        }else player->step(*map,document.properties,*dir);
+                    }
+                }
             }
             last=now;
-            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize);
+            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence);
             if(!smoke)SDL_Delay(16);
         }while(running && !smoke);
         return 0;

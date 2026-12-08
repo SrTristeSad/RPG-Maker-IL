@@ -5,6 +5,7 @@
 #include "tile_properties.hpp"
 #include "map_catalog.hpp"
 #include "player.hpp"
+#include "events.hpp"
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -22,6 +23,7 @@ struct ProjectDocument {
     MapId nextMapId=2;
     std::optional<PlayerStart> playerStart{};
     std::string characterPng{};
+    std::vector<MapEvent> events{};
 };
 std::vector<MapInfo> mapInfos(const ProjectDocument& document);
 std::string encodeProject(const ProjectDocument& document);

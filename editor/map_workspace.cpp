@@ -116,6 +116,7 @@ public:
     il::TileBrush brush{1};
     Tool tool=Tool::Pencil;
     bool regionMode=false;
+    std::vector<il::MapEvent> events;
     il::TileBrush regionBrush{1};
     std::function<void(il::TileId)> regionPicked;
     std::function<void()> changed;
@@ -163,6 +164,11 @@ protected:
                     p.setPen(Qt::white);
                     p.drawText(r,Qt::AlignCenter,QString::number(region));
                 }
+            }
+            if(!regionMode)if(const auto* event=il::eventAt(events,events.empty()?0:events.front().map,{x,y})){
+                p.setPen(QPen(Qt::white,1));p.setBrush(QColor(60,110,175,210));
+                p.drawRoundedRect(r.adjusted(3,3,-3,-3),3,3);p.setBrush(Qt::NoBrush);
+                p.drawText(r,Qt::AlignCenter,QStringLiteral("E%1").arg(event->id));
             }
             p.setPen(QColor(0,0,0,45));
             p.drawRect(r.adjusted(0,0,-1,-1));
@@ -543,6 +549,11 @@ bool MapWorkspace::editProperties(il::TileProperties& properties) {
         }
     }
     return editTileProperties(this,choices,brush_.at(0,0),properties);
+}
+void MapWorkspace::setEvents(const std::vector<il::MapEvent>& events,il::MapId map) {
+    canvas_->events.clear();
+    for(const auto& e:events)if(e.map==map)canvas_->events.push_back(e);
+    canvas_->update();
 }
 void MapWorkspace::notifyChange() { canvas_->update(); if (changed) changed(); }
 void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar) {

@@ -1,6 +1,7 @@
 #include "project_io.hpp"
 #include "autotile.hpp"
 #include "map_workspace.hpp"
+#include "event_dialog.hpp"
 #include <QApplication>
 #include <QMainWindow>
 #include <QMenuBar>
@@ -116,6 +117,11 @@ public:
             try { if(workspace_->editProperties(document_->properties)) {dirty_=true;refresh();} }
             catch(const std::exception& error) {showError("Tileset properties",error);}
         });
+        auto* events=menuBar()->addMenu("&Events");
+        events_=events->addAction("Map Events...");
+        connect(events_,&QAction::triggered,this,[this]{
+            if(document_ && editMapEvents(this,document_->events,il::mapInfos(*document_),selectedMap_)){dirty_=true;refresh();}
+        });
         auto* game = menuBar()->addMenu("&Game");
         startPosition_=game->addAction("Set Player Start...");
         character_=game->addAction("Import Player Sprite...");
@@ -192,11 +198,13 @@ public:
             if(edits_->grid().tile(1,1,0)!=23) return false;
             removeLeafMap(copy);
             if(selectedMap_!=interior) return false;
+            document_->events.push_back({1,interior,{2,1},"Door",il::EventTrigger::Action,true,"Hello",il::PlayerStart{1,{3,3}}});
             document_->playerStart=il::PlayerStart{interior,{1,1}};
             document_->characterPng=makeSheet(96,128);
             writeDocument(target);
             if (dirty_ || path_ != target) return false;
             readDocument(target);
+            if(document_->events.size()!=1 || document_->events[0].message!="Hello" || !document_->events[0].transfer)return false;
             if(!document_->playerStart || document_->playerStart->map!=interior || document_->playerStart->cell.x!=1 || document_->characterPng.empty())return false;
             if(document_->maps.size()!=1 || document_->maps[0].id!=interior || document_->maps[0].parent!=il::initialMapId || document_->maps[0].grid.width()!=6 || document_->maps[0].grid.tile(1,1,0)!=23 || document_->nextMapId!=copy+1) return false;
             if (dirty_ || document_->project.title != "Smoke test" ||
@@ -224,6 +232,7 @@ private:
     std::map<il::MapId,il::MapEdit> histories_;
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
+    QAction *events_=nullptr;
     QAction *startPosition_=nullptr,*character_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
@@ -236,6 +245,8 @@ private:
         close_->setEnabled(open);
         import_->setEnabled(open);
         properties_->setEnabled(open);
+        events_->setEnabled(open);
+        workspace_->setEvents(open?document_->events:std::vector<il::MapEvent>{},selectedMap_);
         startPosition_->setEnabled(open);
         character_->setEnabled(open);
         mapNew_->setEnabled(open);
@@ -375,6 +386,7 @@ private:
         auto infos=il::mapInfos(*document_);
         for(auto& info:infos) if(info.id==selectedMap_) {info.name=name;info.parent=parent;info.width=width;info.height=height;}
         il::validateMapCatalog(infos,document_->nextMapId);
+        il::validateEvents(document_->events,infos);
         if(document_->playerStart && document_->playerStart->map==selectedMap_ &&
            (document_->playerStart->cell.x>=width || document_->playerStart->cell.y>=height))
             throw std::invalid_argument("Move the player start before cropping this map");
@@ -396,6 +408,9 @@ private:
         if(document_->playerStart && document_->playerStart->map==selectedMap_) {
             QMessageBox::warning(this,"Delete map","Move the player start to another map first.");return;
         }
+        for(const auto& event:document_->events)if(event.map==selectedMap_ || (event.transfer && event.transfer->map==selectedMap_)){
+            QMessageBox::warning(this,"Delete map","Remove events and incoming transfers first.");return;
+        }
         for(const auto& map:document_->maps) if(map.parent==selectedMap_) {
             QMessageBox::warning(this,"Delete map","Move or delete child maps first.");return;
         }
@@ -406,6 +421,7 @@ private:
     void removeLeafMap(il::MapId id) {
         if(!document_ || id==il::initialMapId) throw std::invalid_argument("Cannot remove initial map");
         if(document_->playerStart && document_->playerStart->map==id) throw std::invalid_argument("Map contains player start");
+        for(const auto& e:document_->events)if(e.map==id || (e.transfer && e.transfer->map==id))throw std::invalid_argument("Map is referenced by events");
         for(const auto& map:document_->maps) if(map.parent==id) throw std::invalid_argument("Map has children");
         const auto it=std::find_if(document_->maps.begin(),document_->maps.end(),[&](const auto& map){return map.id==id;});
         if(it==document_->maps.end()) throw std::invalid_argument("Unknown map");
