@@ -61,8 +61,8 @@ bool editActor(QWidget* parent,il::ActorRecord& a,const il::Database& db){
     a.name=utf8(name->text().trimmed());a.nickname=utf8(nick->text());a.profile=utf8(profile->toPlainText());
     a.classId=klass->currentData().toUInt();a.initialLevel=level->value();a.maxLevel=max->value();return true;
 }
-bool editClass(QWidget* parent,il::ClassRecord& c){
-    QDialog dialog(parent);dialog.setWindowTitle("Class");dialog.resize(530,420);
+bool editClass(QWidget* parent,il::ClassRecord& c,const il::Database& db){
+    QDialog dialog(parent);dialog.setWindowTitle("Class");dialog.resize(620,620);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
     auto* name=new QLineEdit(str(c.name));name->setMaxLength(128);form->addRow("Name",name);
     auto* grid=new QGridLayout;layout->addLayout(grid);
@@ -84,7 +84,26 @@ bool editClass(QWidget* parent,il::ClassRecord& c){
         QObject::connect(growth[i],&QSpinBox::valueChanged,&dialog,[&](int){refresh();});
     }
     QObject::connect(level,&QSpinBox::valueChanged,&dialog,[&](int){refresh();});refresh();
+    auto* legacy=new QCheckBox("All skills (legacy compatibility)");legacy->setChecked(!c.learnings);layout->addWidget(legacy);
+    auto* list=new QListWidget;layout->addWidget(list);
+    auto staged=c.learnings.value_or(std::vector<il::SkillLearning>{});
+    auto rebuild=[&]{list->clear();for(const auto& l:staged){
+        const auto* skill=il::findSkill(db,l.skillId);
+        list->addItem(QStringLiteral("Level %1: %2").arg(l.level).arg(skill?str(skill->name):QString::number(l.skillId)));
+    }};
+    auto* row=new QHBoxLayout;layout->addLayout(row);auto* skill=new QComboBox;
+    for(const auto& s:db.skills)skill->addItem(str(s.name),static_cast<quint32>(s.id));
+    auto* learnLevel=number(1,99,1);auto* add=new QPushButton("Add");auto* remove=new QPushButton("Remove");
+    row->addWidget(skill);row->addWidget(learnLevel);row->addWidget(add);row->addWidget(remove);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
+        const auto id=skill->currentData().toUInt();if(!id)return;
+        auto it=std::find_if(staged.begin(),staged.end(),[&](const auto& l){return l.skillId==id;});
+        if(it!=staged.end())it->level=learnLevel->value();else staged.push_back({learnLevel->value(),id});rebuild();
+    });
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0){staged.erase(staged.begin()+i);rebuild();}});
+    rebuild();
     if(!acceptDialog(dialog,layout))return false;
+    if(legacy->isChecked())c.learnings.reset();else c.learnings=std::move(staged);
     c.name=utf8(name->text().trimmed());for(int i=0;i<8;++i){c.base[i]=base[i]->value();c.growth[i]=growth[i]->value();}return true;
 }
 bool editItem(QWidget* parent,il::ItemRecord& item){
@@ -286,7 +305,7 @@ bool editDatabase(QWidget* parent,il::Database& database){
     QDialog dialog(parent);dialog.setWindowTitle("Database");dialog.resize(860,600);
     auto* layout=new QVBoxLayout(&dialog);auto* tabs=new QTabWidget;layout->addWidget(tabs,1);
     tabs->addTab(makeTable(dialog,staged,&il::Database::actors,editActor,changed,"Actor"),"Actors");
-    tabs->addTab(makeTable(dialog,staged,&il::Database::classes,[](QWidget* p,il::ClassRecord& c,const il::Database&){return editClass(p,c);},changed,"Class"),"Classes");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::classes,editClass,changed,"Class"),"Classes");
     tabs->addTab(makeTable(dialog,staged,&il::Database::skills,editSkill,changed,"Skill"),"Skills");
     tabs->addTab(makeTable(dialog,staged,&il::Database::items,[](QWidget* p,il::ItemRecord& i,const il::Database&){return editItem(p,i);},changed,"Item"),"Items");
     tabs->addTab(makeTable(dialog,staged,&il::Database::weapons,editEquipment<il::WeaponRecord>,changed,"Weapon"),"Weapons");

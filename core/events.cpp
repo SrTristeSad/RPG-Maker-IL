@@ -52,7 +52,7 @@ void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& 
                 throw std::invalid_argument("Recursive or excessively nested common event");
             stack.push_back(target->id);expandCommands(target->commands,common,output,stack,parallel,visits);stack.pop_back();
         }else{
-            if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle))
+            if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle || command.kind==CommandKind::ChangeGold || command.kind==CommandKind::ChangeItem || command.kind==CommandKind::ChangeExp))
                 throw std::invalid_argument("Parallel common calls cannot show text, choices or transfer");
             if(output.size()>=maxExpandedCommands)throw std::invalid_argument("Expanded event command limit exceeded");
             output.push_back(command);
@@ -116,7 +116,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                 if(command.target && !validCell(command.target->map,command.target->cell))
                     throw std::invalid_argument("Invalid command transfer");
                 if(page.trigger==EventTrigger::Parallel && (command.kind==CommandKind::Text ||
-                    command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle))
+                    command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle || command.kind==CommandKind::ChangeGold || command.kind==CommandKind::ChangeItem || command.kind==CommandKind::ChangeExp))
                     throw std::invalid_argument("Parallel pages cannot show text, choices or transfer");
                 switch(command.kind){
                     case CommandKind::Text:break;
@@ -129,6 +129,9 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::ChangeGold:if(!validNumber(command.value))throw std::invalid_argument("Invalid gold change");break;
+                    case CommandKind::ChangeItem:if(!validIndex(command.index) || command.value < -99 || command.value>99)throw std::invalid_argument("Invalid item change");break;
+                    case CommandKind::ChangeExp:if(command.value<0 || !validNumber(command.value))throw std::invalid_argument("Invalid EXP reward");break;
                     case CommandKind::Battle:if(!validIndex(command.index) || !validIndex(command.value))throw std::invalid_argument("Invalid battle troop or result variable");break;
                     case CommandKind::Script:if(command.text.empty())throw std::invalid_argument("Empty Lua script");break;
                     case CommandKind::CallCommon:if(!findCommon(common,command.index))throw std::invalid_argument("Unknown common event");break;
@@ -242,6 +245,9 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::ChangeGold:case CommandKind::ChangeItem:case CommandKind::ChangeExp:
+                if(!rewardHandler || !rewardHandler(c)){message="Unable to apply party reward.";cursor_=commands_.size();}
+                break;
             case CommandKind::Battle:battleRequest=BattleRequest{c.index,c.value};break;
             case CommandKind::Script:{
                 const auto error=script_?script_(c.text,gameState(),event_):std::string("Lua script runner unavailable");

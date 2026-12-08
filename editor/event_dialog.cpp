@@ -34,6 +34,9 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::IfVariable:return QStringLiteral("IF Variable %1 >= %2").arg(c.index).arg(c.value);
         case il::CommandKind::IfVariableEqual:return QStringLiteral("IF Variable %1 = %2").arg(c.index).arg(c.value);
         case il::CommandKind::CallCommon:return QStringLiteral("Call Common Event %1").arg(c.index);
+        case il::CommandKind::ChangeGold:return QStringLiteral("Change Gold: %1").arg(c.value);
+        case il::CommandKind::ChangeItem:return QStringLiteral("Change Item %1: %2").arg(c.index).arg(c.value);
+        case il::CommandKind::ChangeExp:return QStringLiteral("Change EXP: %1").arg(c.value);
         case il::CommandKind::Battle:return QStringLiteral("Battle Processing: Troop %1 -> Variable %2").arg(c.index).arg(c.value);
         case il::CommandKind::Script:return "Run Lua Script: "+str(c.text).left(64);
         case il::CommandKind::Else:return "ELSE";
@@ -46,7 +49,7 @@ QString commandLabel(const il::EventCommand& c){
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -55,11 +58,11 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     auto update=[&]{
         const int k=kind->currentIndex();text->setEnabled(k==0 || k==11 || k==14);
         text->setPlaceholderText(k==14?"game.set_variable(1, 42)":k==11?"2-4 options, one per line":"Message");target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
-        index->setEnabled((k>=2 && k<=7)||k==11||k==12||k==13||k==15);
-        value->setEnabled((k>=2 && k<=7)||k==10||k==12||k==15);
+        index->setEnabled((k>=2 && k<=7)||k==11||k==12||k==13||k==15||k==17);
+        value->setEnabled((k>=2 && k<=7)||k==10||k==12||k>=15);
         index->setRange(1,k==5?4:il::maxGameValues);
         const bool boolean=k==2||k==5||k==6;
-        value->setRange(boolean?0:(k==10||k==15)?1:-il::maxGameNumber,boolean?1:k==10?60000:k==15?il::maxGameValues:il::maxGameNumber);
+        value->setRange(boolean||k==18?0:(k==10||k==15)?1:k==17?-99:-il::maxGameNumber,boolean?1:k==10?60000:k==15?il::maxGameValues:k==17?99:il::maxGameNumber);
         index->setToolTip(k==15?"Troop ID from Database":"Switch, variable or common event ID");
         value->setToolTip(k==15?"Result variable ID: 1 victory, 2 defeat, 0 error":"Command value");
         const auto id=target->currentData().toUInt();

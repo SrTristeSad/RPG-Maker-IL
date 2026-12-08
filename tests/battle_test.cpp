@@ -24,5 +24,11 @@ int main(){
     Battle wait(db,restricted,1);CHECK(wait.actorTurn()==1);wait.advanceRestrictedRound();CHECK(wait.actorTurn()==0);
     auto defeated=createParty(db,{1});defeated.actors[0].battler.hp=1;
     Battle loss(db,defeated,1);CHECK(loss.act(BattleAction::Guard));CHECK(loss.result()==BattleResult::Defeat && defeated.gold==0);
+    db.classes[0].learnings=std::vector<SkillLearning>{{2,1}};
+    auto learner=createParty(db,{1});Battle learning(db,learner,1);
+    CHECK(learnedSkills(db,1,1).empty() && !learning.act(BattleAction::Skill,0,1));
+    learner.gainExperience(db,100);CHECK(learner.actors[0].level==2 && learnedSkills(db,1,2).size()==1);
+    CHECK(learning.act(BattleAction::Skill,0,1));
+    learner.changeGold(-999);CHECK(learner.gold==0);learner.changeGold(50);CHECK(learner.gold==50);
     std::cout<<"Battle tests passed\n";
 }

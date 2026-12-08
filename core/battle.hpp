@@ -26,6 +26,7 @@ struct Party {
     int count(DropKind kind,RecordId id) const;
     bool changeItem(DropKind kind,RecordId id,int delta);
     bool useItem(const Database& db,RecordId id,std::size_t target);
+    void changeGold(long long delta);
     void gainExperience(const Database& db,long long amount);
 };
 Party createParty(const Database& db,const std::vector<RecordId>& ids);

@@ -82,10 +82,14 @@ int main() {
     doc.database.enemies.push_back(slime);doc.database.troops.push_back({1,"Slimes",{{1,100,200,true}}});
     il::StateRecord state;state.id=1;state.name="Weak";state.rates[2]=50;doc.database.states.push_back(state);
     doc.startingParty=std::vector<il::RecordId>{1};
+    doc.database.classes[0].learnings=std::vector<il::SkillLearning>{{3,1}};
+    doc.encounters.push_back({1,15,{{1,2,10}}});
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.classes[0].learnings && decoded.database.classes[0].learnings->front().level==3);
+    CHECK(decoded.encounters.size()==1 && decoded.encounters[0].steps==15 && decoded.encounters[0].entries[0].region==2);
     CHECK(decoded.startingParty && decoded.startingParty->size()==1 && decoded.startingParty->front()==1);
     CHECK(decoded.database.enemies.size()==1 && decoded.database.enemies[0].drops[0].denominator==4 && decoded.database.enemies[0].skills[0]==1);
     CHECK(decoded.database.troops.size()==1 && decoded.database.troops[0].members[0].hidden && decoded.database.troops[0].members[0].x==100);

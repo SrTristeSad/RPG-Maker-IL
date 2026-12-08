@@ -29,6 +29,7 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
 #include <map>
 #include <algorithm>
 #include <QFile>
@@ -154,6 +155,8 @@ public:
         startPosition_=game->addAction("Set Player Start...");
         character_=game->addAction("Import Player Sprite...");
         party_=game->addAction("Starting Party...");
+        encounters_=game->addAction("Map Encounters...");
+        connect(encounters_,&QAction::triggered,this,[this]{editEncounters();});
         connect(party_,&QAction::triggered,this,[this]{editStartingParty();});
         connect(startPosition_,&QAction::triggered,this,[this]{setPlayerStart();});
         connect(character_,&QAction::triggered,this,[this]{importPlayerSprite();});
@@ -263,7 +266,7 @@ private:
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
-    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr;
+    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
@@ -282,6 +285,7 @@ private:
         startPosition_->setEnabled(open);
         character_->setEnabled(open);
         party_->setEnabled(open);
+        encounters_->setEnabled(open);
         mapNew_->setEnabled(open);
         mapEdit_->setEnabled(open);
         mapCopy_->setEnabled(open);
@@ -464,6 +468,7 @@ private:
         if(it==document_->maps.end()) throw std::invalid_argument("Unknown map");
         const auto parent=it->parent;
         workspace_->setEditor(nullptr);
+        document_->encounters.erase(std::remove_if(document_->encounters.begin(),document_->encounters.end(),[&](const auto& t){return t.map==id;}),document_->encounters.end());
         document_->maps.erase(it);histories_.erase(id);
         dirty_=true;
         selectedMap_=parent?parent:il::initialMapId;
@@ -552,6 +557,37 @@ private:
         } catch (const std::exception& error) { showError("Tileset import failed",error); }
     }
 
+    void editEncounters(){
+        if(!document_)return;
+        auto next=document_->encounters;
+        auto it=std::find_if(next.begin(),next.end(),[&](const auto& t){return t.map==selectedMap_;});
+        il::EncounterTable table=it==next.end()?il::EncounterTable{selectedMap_,30,{}}:*it;
+        QDialog dialog(this);dialog.setWindowTitle("Map Encounters");dialog.resize(620,480);
+        auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+        auto* steps=new QSpinBox;steps->setRange(1,999);steps->setValue(table.steps);form->addRow("Average steps",steps);
+        std::array<QComboBox*,il::maxEncounterEntries> troops{};
+        std::array<QSpinBox*,il::maxEncounterEntries> regions{},weights{};
+        for(std::size_t i=0;i<troops.size();++i){
+            auto* row=new QWidget;auto* rowLayout=new QHBoxLayout(row);rowLayout->setContentsMargins(0,0,0,0);
+            troops[i]=new QComboBox;troops[i]->addItem("(None)",0u);
+            for(const auto& troop:document_->database.troops)troops[i]->addItem(fromUtf8(troop.name),static_cast<quint32>(troop.id));
+            regions[i]=new QSpinBox;regions[i]->setRange(0,255);regions[i]->setPrefix("Region ");
+            weights[i]=new QSpinBox;weights[i]->setRange(1,999);weights[i]->setValue(10);weights[i]->setPrefix("Weight ");
+            if(i<table.entries.size()){troops[i]->setCurrentIndex(troops[i]->findData(static_cast<quint32>(table.entries[i].troopId)));regions[i]->setValue(table.entries[i].region);weights[i]->setValue(table.entries[i].weight);}
+            rowLayout->addWidget(troops[i]);rowLayout->addWidget(regions[i]);rowLayout->addWidget(weights[i]);form->addRow(QString::number(i+1),row);
+        }
+        layout->addWidget(new QLabel("Region 0 = any region. Empty rows are ignored."));
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        if(dialog.exec()!=QDialog::Accepted)return;
+        table.steps=steps->value();table.entries.clear();
+        for(std::size_t i=0;i<troops.size();++i)if(const auto id=troops[i]->currentData().toUInt())table.entries.push_back({id,regions[i]->value(),weights[i]->value()});
+        if(it!=next.end())next.erase(it);
+        if(!table.entries.empty())next.push_back(std::move(table));
+        try{il::validateEncounters(next,il::mapInfos(*document_),document_->database);document_->encounters=std::move(next);dirty_=true;refresh();}
+        catch(const std::exception& e){QMessageBox::warning(this,"Encounters",QString::fromUtf8(e.what()));}
+    }
     void editStartingParty(){
         if(!document_)return;
         QDialog dialog(this);dialog.setWindowTitle("Starting Party");

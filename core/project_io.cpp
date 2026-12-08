@@ -211,7 +211,11 @@ std::string encodeProject(const ProjectDocument& d) {
     Json actors=Json::array(),classes=Json::array(),items=Json::array();
     for(const auto& a:d.database.actors)actors.push_back(Json{{"id",a.id},{"name",a.name},{"nickname",a.nickname},
         {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel},{"weaponId",a.weaponId},{"armorIds",a.armorIds}});
-    for(const auto& c:d.database.classes)classes.push_back(Json{{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth}});
+    for(const auto& c:d.database.classes){
+        Json row={{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth}};
+        if(c.learnings){Json list=Json::array();for(const auto& l:*c.learnings)list.push_back(Json::array({l.level,l.skillId}));row["learnings"]=std::move(list);}
+        classes.push_back(std::move(row));
+    }
     for(const auto& item:d.database.items)items.push_back(Json{{"id",item.id},{"name",item.name},{"description",item.description},
         {"icon",item.icon},{"price",item.price},{"consumable",item.consumable},{"scope",static_cast<int>(item.scope)},
         {"recoverHP",item.recoverHP},{"recoverMP",item.recoverMP}});
@@ -232,6 +236,13 @@ std::string encodeProject(const ProjectDocument& d) {
     for(const auto& s:d.database.states)states.push_back(Json{{"id",s.id},{"name",s.name},{"icon",s.icon},{"priority",s.priority},
         {"restriction",static_cast<int>(s.restriction)},{"minTurns",s.minTurns},{"maxTurns",s.maxTurns},{"removeAtBattleEnd",s.removeAtBattleEnd},{"rates",s.rates}});
     if(d.startingParty)root["startingParty"]=*d.startingParty;
+    Json encounters=Json::array();
+    for(const auto& table:d.encounters){
+        Json entries=Json::array();
+        for(const auto& e:table.entries)entries.push_back(Json::array({e.troopId,e.region,e.weight}));
+        encounters.push_back(Json{{"map",table.map},{"steps",table.steps},{"entries",std::move(entries)}});
+    }
+    root["encounters"]=std::move(encounters);
     root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)},
         {"skills",std::move(skills)},{"weapons",std::move(weapons)},{"armors",std::move(armors)},
         {"enemies",std::move(enemies)},{"troops",std::move(troops)},{"states",std::move(states)}};
@@ -328,7 +339,7 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),15));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),18));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
             if(c.contains("target")){
@@ -415,8 +426,19 @@ ProjectDocument decodeProject(std::string_view text) {
             }
             result.database.actors.push_back(std::move(actor));
         }
-        for(const auto& row:readList("classes"))result.database.classes.push_back({
-            id(row,"id"),row.at("name").get<std::string>(),params(row,"base"),params(row,"growth")});
+        for(const auto& row:readList("classes")){
+            ClassRecord klass{id(row,"id"),row.at("name").get<std::string>(),params(row,"base"),params(row,"growth")};
+            if(row.contains("learnings")){
+                const auto& list=row.at("learnings");
+                if(!list.is_array() || list.size()>maxRecordId)throw std::invalid_argument("Invalid learnings");
+                klass.learnings.emplace();
+                for(const auto& l:list){
+                    if(!l.is_array() || l.size()!=2)throw std::invalid_argument("Invalid learning");
+                    klass.learnings->push_back({static_cast<int>(integer(l.at(0),maxActorLevel)),static_cast<RecordId>(integer(l.at(1),maxRecordId))});
+                }
+            }
+            result.database.classes.push_back(std::move(klass));
+        }
         for(const auto& row:readList("items"))result.database.items.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
             number(row,"price",maxItemPrice),row.at("consumable").get<bool>(),static_cast<ItemScope>(number(row,"scope",2)),
@@ -469,6 +491,20 @@ ProjectDocument decodeProject(std::string_view text) {
             static_cast<StateRestriction>(number(row,"restriction",1)),number(row,"minTurns",999),number(row,"maxTurns",999),
             row.at("removeAtBattleEnd").get<bool>(),params(row,"rates")});
     }
+    if(root.contains("encounters")){
+        const auto& list=root.at("encounters");
+        if(!list.is_array() || list.size()>128)throw std::invalid_argument("Invalid encounters");
+        for(const auto& t:list){
+            EncounterTable table{static_cast<MapId>(integer(t.at("map"),maxMapId)),static_cast<int>(integer(t.at("steps"),999)),{}};
+            const auto& entries=t.at("entries");
+            if(!entries.is_array() || entries.size()>maxEncounterEntries)throw std::invalid_argument("Invalid encounter entries");
+            for(const auto& e:entries){
+                if(!e.is_array() || e.size()!=3)throw std::invalid_argument("Invalid encounter entry");
+                table.entries.push_back({static_cast<RecordId>(integer(e.at(0),maxRecordId)),static_cast<int>(integer(e.at(1),255)),static_cast<int>(integer(e.at(2),999))});
+            }
+            result.encounters.push_back(std::move(table));
+        }
+    }
     if(root.contains("startingParty")){
         const auto& list=root.at("startingParty");
         if(!list.is_array() || list.size()>4)throw std::invalid_argument("Invalid starting party");
@@ -492,10 +528,14 @@ void validateRpgReferences(const ProjectDocument& document){
     for(std::size_t i=0;i<ids.size();++i)
         if(!findActor(document.database,ids[i]) || std::find(ids.begin(),ids.begin()+i,ids[i])!=ids.begin()+i)
             throw std::invalid_argument("Invalid or duplicate starting actor");
+    validateEncounters(document.encounters,mapInfos(document),document.database);
     const auto check=[&](const std::vector<EventCommand>& commands){
-        for(const auto& c:commands)if(c.kind==CommandKind::Battle &&
-            !findTroop(document.database,static_cast<RecordId>(c.index)))
-            throw std::invalid_argument("Battle Processing references a missing troop");
+        for(const auto& c:commands){
+            if(c.kind==CommandKind::Battle && !findTroop(document.database,static_cast<RecordId>(c.index)))
+                throw std::invalid_argument("Battle Processing references a missing troop");
+            if(c.kind==CommandKind::ChangeItem && !findItem(document.database,static_cast<RecordId>(c.index)))
+                throw std::invalid_argument("Change Item references a missing item");
+        }
     };
     for(const auto& e:document.events)for(const auto& p:e.pages)check(p.commands);
     for(const auto& e:document.commonEvents)check(e.commands);

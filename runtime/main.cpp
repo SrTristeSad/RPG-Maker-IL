@@ -183,9 +183,9 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
 }
 // Diagnostic battle view. Full battle UI is a later stage.
 enum class BattleMenu { Attack, Skill, Item };
-std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,const il::Party& party){
+std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,const il::Party& party,std::size_t actor){
     std::vector<il::RecordId> ids;
-    if(menu==BattleMenu::Skill)for(const auto& s:db.skills)ids.push_back(s.id);
+    if(menu==BattleMenu::Skill && actor<party.actors.size())ids=il::learnedSkills(db,party.actors[actor].battler.id,party.actors[actor].level);
     if(menu==BattleMenu::Item)for(const auto& item:db.items)if(party.count(il::DropKind::Item,item.id)>0)ids.push_back(item.id);
     return ids;
 }
@@ -212,7 +212,7 @@ void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& part
     }
     require(SDL_RenderDebugText(r,24,viewH-60,battle.log().substr(0,94).c_str()));
     if(battle.result()==il::BattleResult::Ongoing){
-        const auto ids=battleOptions(menu,db,party);
+        const auto ids=battleOptions(menu,db,party,battle.actorTurn());
         std::string mode="Attack";
         if(menu==BattleMenu::Skill || menu==BattleMenu::Item){
             mode=menu==BattleMenu::Skill?"Skill: ":"Item: ";
@@ -340,8 +340,23 @@ int main(int argc,char** argv){
         }
         const auto startingActors=il::initialParty(document);
         auto party=il::createParty(document.database,startingActors);
+        sequence.rewardHandler=[&](const il::EventCommand& command){
+            switch(command.kind){
+                case il::CommandKind::ChangeGold:party.changeGold(command.value);return true;
+                case il::CommandKind::ChangeExp:party.gainExperience(document.database,command.value);return true;
+                case il::CommandKind::ChangeItem:{
+                    const auto id=static_cast<il::RecordId>(command.index);
+                    if(!il::findItem(document.database,id))return false;
+                    const int old=party.count(il::DropKind::Item,id);
+                    return party.changeItem(il::DropKind::Item,id,std::clamp(old+command.value,0,il::maxInventoryCount)-old);
+                }
+                default:return false;
+            }
+        };
+        il::Encounters encounterClock(smoke?1u:std::random_device{}());
+        std::optional<il::RecordId> pendingEncounter;
         std::optional<il::Battle> battle;
-        bool eventBattle=false;
+        bool eventBattle=false,randomBattle=false;
         BattleMenu battleMenu=BattleMenu::Attack;std::size_t selection=0;
         std::uint32_t battleSeed=1;
         if(smoke){
@@ -377,10 +392,17 @@ int main(int argc,char** argv){
             if(!battle && sequence.battleRequest){
                 try{
                     battle.emplace(document.database,party,static_cast<il::RecordId>(sequence.battleRequest->troopId),battleSeed++);
-                    eventBattle=true;battleMenu=BattleMenu::Attack;selection=0;
+                    eventBattle=true;randomBattle=false;battleMenu=BattleMenu::Attack;selection=0;
                 }catch(const std::invalid_argument& error){
                     sequence.finishBattle(0);
                     if(sequence.message.empty())sequence.message=error.what();
+                }
+            }
+            if(!battle && pendingEncounter && !sequence.active()){
+                const auto id=*pendingEncounter;pendingEncounter.reset();
+                if(std::any_of(party.actors.begin(),party.actors.end(),[](const auto& a){return a.battler.alive();})){
+                    try{battle.emplace(document.database,party,id,battleSeed++);eventBattle=false;randomBattle=true;battleMenu=BattleMenu::Attack;selection=0;}
+                    catch(const std::invalid_argument& error){sequence.message=error.what();}
                 }
             }
             if(battle){
@@ -389,12 +411,13 @@ int main(int argc,char** argv){
                         const bool won=battle->result()==il::BattleResult::Victory;
                         battle.reset();
                         if(eventBattle)sequence.finishBattle(won?1:2);
+                        else if(!won && randomBattle)running=false;
                         else if(!won)party=il::createParty(document.database,startingActors);
-                        eventBattle=false;
+                        eventBattle=false;randomBattle=false;
                     }
                 }else{
                     if(menuMode>=0){battleMenu=static_cast<BattleMenu>(menuMode);selection=0;}
-                    const auto options=battleOptions(battleMenu,document.database,party);
+                    const auto options=battleOptions(battleMenu,document.database,party,battle->actorTurn());
                     if(!options.empty()){
                         selection=std::min(selection,options.size()-1);
                         if(menuMove<0 && selection>0)--selection;
@@ -422,6 +445,7 @@ int main(int argc,char** argv){
                 player->update(std::min(0.1f,static_cast<float>(now-last)/1000.f));
                 if(wasMoving && !player->moving()){
                     if(const auto* e=il::eventAt(document.events,mapId,player->cell());e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
+                    if(!sequence.active() && !party.actors.empty())pendingEncounter=encounterClock.step(document.encounters,mapId,map->region(player->cell().x,player->cell().y));
                 }
                 sequence.tick(elapsed);
                 if(!sequence.active() && !player->moving()){
@@ -434,8 +458,8 @@ int main(int argc,char** argv){
                 if(choice<0 && action && !sequence.message.empty())sequence.dismissMessage();
                 else if(action && !busy && !player->moving())
                     if(const auto* e=il::actionEvent(document.events,mapId,player->cell(),player->facing(),sequence.state))sequence.begin(*e);
-                if(auto target=sequence.takeTransfer())transfer(*target);
-                if(!busy && !action && !sequence.active() && !player->moving()){
+                if(auto target=sequence.takeTransfer()){transfer(*target);encounterClock.reset();pendingEncounter.reset();}
+                if(!busy && !action && !sequence.active() && !pendingEncounter && !player->moving()){
                     const auto* keys=SDL_GetKeyboardState(nullptr);
                     std::optional<il::Direction> dir;
                     if(keys[SDL_SCANCODE_DOWN]||keys[SDL_SCANCODE_S])dir=il::Direction::Down;

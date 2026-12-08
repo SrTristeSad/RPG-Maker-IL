@@ -46,6 +46,7 @@ bool Party::useItem(const Database& db,RecordId id,std::size_t target){
     if(item->consumable)changeItem(DropKind::Item,id,-1);
     return true;
 }
+void Party::changeGold(long long delta){gold+=std::clamp(delta,-gold,maxMoney-gold);}
 void Party::gainExperience(const Database& db,long long amount){
     if(amount<0)return;
     for(auto& a:actors){
@@ -141,7 +142,8 @@ bool Battle::act(BattleAction action,std::size_t target,RecordId id){
         case BattleAction::Guard:actor.guarding=true;log_=actor.name+" guards";break;
         case BattleAction::Skill:{
             const auto* s=findSkill(db_,id);
-            if(!s || !skill(actor,*s,partyTargets(party_),enemyTargets(enemies_),target))return false;
+            const auto learned=learnedSkills(db_,actor.id,party_.actors[actorTurn_].level);
+            if(!s || std::find(learned.begin(),learned.end(),id)==learned.end() || !skill(actor,*s,partyTargets(party_),enemyTargets(enemies_),target))return false;
             break;
         }
         case BattleAction::Item:

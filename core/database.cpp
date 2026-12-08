@@ -68,6 +68,12 @@ void validateDatabase(const Database& db){
         !bounded(s.tpCost,100) || !bounded(s.power,maxParameter) || static_cast<int>(s.scope)<0 || static_cast<int>(s.scope)>4 ||
         static_cast<int>(s.effect)<0 || static_cast<int>(s.effect)>3)throw std::invalid_argument("Invalid skill");
     for(const auto& c:db.classes){
+        if(c.learnings){
+            std::set<RecordId> seen;
+            if(c.learnings->size()>maxRecordId)throw std::invalid_argument("Too many skill learnings");
+            for(const auto& learning:*c.learnings)if(learning.level<1 || learning.level>maxActorLevel || !findSkill(db,learning.skillId) || !seen.insert(learning.skillId).second)
+                throw std::invalid_argument("Invalid or duplicate class skill learning");
+        }
         for(std::size_t i=0;i<c.base.size();++i){
             if(!bounded(c.base[i],maxParameter) || !bounded(c.growth[i],maxParameter))
                 throw std::invalid_argument("Invalid class parameter");
@@ -122,6 +128,14 @@ Parameters actorParameters(const Database& db,const ActorRecord& actor,int level
     }
     Parameters result{};
     for(std::size_t i=0;i<8;++i)result[i]=static_cast<int>(std::clamp(sum[i],static_cast<long long>(i==0?1:0),static_cast<long long>(maxParameter)));
+    return result;
+}
+std::vector<RecordId> learnedSkills(const Database& db,RecordId actorId,int level){
+    std::vector<RecordId> result;
+    const auto* a=findActor(db,actorId);if(!a)return result;
+    const auto* c=findClass(db,a->classId);if(!c)return result;
+    if(!c->learnings){for(const auto& s:db.skills)result.push_back(s.id);}
+    else for(const auto& l:*c->learnings)if(l.level<=level)result.push_back(l.skillId);
     return result;
 }
 Parameters classParameters(const ClassRecord& c,int level){

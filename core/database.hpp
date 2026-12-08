@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -17,11 +18,13 @@ struct ActorRecord {
     RecordId weaponId=0;
     std::array<RecordId,4> armorIds{}; // shield, head, body, accessory
 };
+struct SkillLearning {int level=1;RecordId skillId=0;};
 struct ClassRecord {
     RecordId id=0;
     std::string name;
     Parameters base{100,20,10,10,10,10,10,10};
     Parameters growth{20,4,2,2,2,2,2,2};
+    std::optional<std::vector<SkillLearning>> learnings{}; // absent = legacy all skills
 };
 enum class ItemScope { None, OneAlly, AllAllies };
 struct ItemRecord {
@@ -116,5 +119,6 @@ const StateRecord* findState(const Database&,RecordId) noexcept;
 BattleRewards troopRewards(const Database&,const TroopRecord&);
 Parameters stateParameters(const Parameters&,const StateRecord&);
 Parameters actorParameters(const Database&,const ActorRecord&,int level);
+std::vector<RecordId> learnedSkills(const Database& db,RecordId actorId,int level);
 Parameters classParameters(const ClassRecord& record,int level);
 }

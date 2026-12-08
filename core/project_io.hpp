@@ -7,6 +7,7 @@
 #include "player.hpp"
 #include "events.hpp"
 #include "database.hpp"
+#include "encounters.hpp"
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -28,6 +29,7 @@ struct ProjectDocument {
     CommonEvents commonEvents{};
     Database database{};
     std::optional<std::vector<RecordId>> startingParty{};
+    std::vector<EncounterTable> encounters{};
 };
 void validateRpgReferences(const ProjectDocument& document);
 std::vector<RecordId> initialParty(const ProjectDocument& document);
