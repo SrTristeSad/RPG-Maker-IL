@@ -2,6 +2,9 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QColor>
+#include <QVariant>
+#include <QPoint>
+#include <QChar>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>

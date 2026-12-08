@@ -18,4 +18,4 @@ cmake -S . -B build-core -DIL_BUILD_DESKTOP=OFF
 cmake --build build-core
 ctest --test-dir build-core --output-on-failure
 ```
-Project creation, opening and saving are connected to the editor File menu. The editor smoke test exercises a temporary project's save/load round trip and failure handling. No graphical map editing, Lua game API, or MZ equivalence is claimed yet.
+Project creation, opening and saving are connected to the editor File menu. The editor smoke test exercises a temporary project's save/load round trip and failure handling. The initial graphical map workspace is connected to the core and uses placeholder tiles; see map-workspace.md. Lua game API and MZ equivalence are not implemented.
