@@ -25,5 +25,10 @@ int main(){
     auto c=followCamera(39,39,40,40,48,816,624);
     CHECK(c.x==40*48-816 && c.y==40*48-624);
     c=followCamera(0,0,4,3,48,816,624);CHECK(c.x==0 && c.y==0);
+    auto frame=characterFrame({144,192},Direction::Up,2);
+    CHECK(frame.x==96 && frame.y==144 && frame.width==48 && frame.height==48);
+    CHECK(characterFrame({96,128},Direction::Left,1).y==32);
+    CHECK(characterFrame({96,128},Direction::Right,1).y==64);
+    CHECK(walkingColumn(false,0)==1 && walkingColumn(true,0)==0 && walkingColumn(true,0.1f)==2);
     std::cout<<"Player and camera tests passed\n";
 }

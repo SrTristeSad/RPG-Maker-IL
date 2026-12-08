@@ -1,7 +1,32 @@
 #include "player.hpp"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 namespace il {
+SheetSize characterSheetSize(std::string_view png) {
+    const auto size=pngImageSize(png);
+    if(size.width%3 || size.height%4) throw std::invalid_argument("Character PNG must have 3 columns and 4 rows");
+    return size;
+}
+SpriteFrame characterFrame(SheetSize size,Direction direction,int column) {
+    if(size.width<3 || size.height<4 || size.width%3 || size.height%4 || column<0 || column>2)
+        throw std::invalid_argument("Invalid character frame");
+    int row=0;
+    switch(direction) {
+        case Direction::Down:row=0;break;
+        case Direction::Left:row=1;break;
+        case Direction::Right:row=2;break;
+        case Direction::Up:row=3;break;
+        default:throw std::invalid_argument("Invalid direction");
+    }
+    const int w=size.width/3,h=size.height/4;
+    return {column*w,row*h,w,h};
+}
+int walkingColumn(bool moving,float elapsed) noexcept {
+    if(!moving || !std::isfinite(elapsed))return 1;
+    return elapsed<0.08f?0:2;
+}
+
 std::optional<Cell> findSpawn(const MapGrid& map,const TileProperties& p) {
     for(int y=0;y<map.height();++y) for(int x=0;x<map.width();++x)
         for(auto d:{Direction::Down,Direction::Left,Direction::Right,Direction::Up})

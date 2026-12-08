@@ -37,3 +37,5 @@ Optional `tileProperties` is an array of `[tileId, flags]` pairs. Zero IDs, dupl
 
 ## Multiple maps
 The original top-level map remains ID 1. Optional `initialMapName`, `nextMapId` and `maps` hold the root display name, monotonic ID allocator and additional map records (`id`, `parent`, `name`, `width`, `height`, `layers`, `regions`, `shadows`). Parent 0 means root; missing parents and cycles are rejected. Legacy single-map files default to MAP001 and next ID 2. Limits: 128 maps, 262144 total cells, 24 MiB serialized file. All maps share the current tileset sheets and flags. Older editors may discard extra maps; do not resave with them.
+
+Optional `playerStart` is `[mapId,x,y]` (zero-based coordinates); map existence and bounds are validated. Optional `characterPng` embeds a single-character PNG with 3x4 frames, maximum 768x768 pixels and 2 MiB. Both are absent in old projects. The start is checked for passage when testing the game; a map containing the start cannot be deleted or cropped past it.

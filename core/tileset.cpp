@@ -3,7 +3,7 @@
 #include <stdexcept>
 
 namespace il {
-SheetSize pngSheetSize(std::string_view png) {
+SheetSize pngImageSize(std::string_view png) {
     if (png.size()<33 || png.size()>maxTilesetBytes ||
         png.substr(0,8)!=std::string_view("\x89PNG\r\n\x1a\n",8) ||
         png.substr(12,4)!="IHDR")
@@ -14,10 +14,15 @@ SheetSize pngSheetSize(std::string_view png) {
         return n;
     };
     const auto w=u32(16),h=u32(20);
-    if (u32(8)!=13 || !w || !h || w>tilesetMaxSide || h>tilesetMaxSide ||
-        w%tilesetTileSize || h%tilesetTileSize)
-        throw std::invalid_argument("PNG dimensions must be multiples of 48, up to 768 x 768");
+    if (u32(8)!=13 || !w || !h || w>tilesetMaxSide || h>tilesetMaxSide)
+        throw std::invalid_argument("PNG dimensions must be within 768 x 768");
     return {static_cast<int>(w),static_cast<int>(h)};
+}
+SheetSize pngSheetSize(std::string_view png) {
+    const auto size=pngImageSize(png);
+    if(size.width%tilesetTileSize || size.height%tilesetTileSize)
+        throw std::invalid_argument("PNG dimensions must be multiples of 48");
+    return size;
 }
 void validateSheets(const TilesetSheets& sheets) {
     std::size_t total=0;

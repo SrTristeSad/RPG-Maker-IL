@@ -39,8 +39,8 @@ jobs:
       - name: Smoke test packaged applications
         shell: pwsh
         run: |
-          $runtime = Start-Process -FilePath "$PWD/dist/RPG-Maker-IL/il_runtime.exe" -ArgumentList "--smoke-test" -Wait -PassThru
-          if ($runtime.ExitCode -ne 0) { throw "Runtime smoke test failed: $($runtime.ExitCode)" }
+          & "$PWD/dist/RPG-Maker-IL/il_runtime.exe" --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Runtime smoke test failed: $LASTEXITCODE" }
           $env:QT_QPA_PLATFORM = "offscreen"
           $editor = Start-Process -FilePath "$PWD/dist/RPG-Maker-IL/il_editor.exe" -ArgumentList "--smoke-test" -Wait -PassThru
           if ($editor.ExitCode -ne 0) { throw "Editor smoke test failed: $($editor.ExitCode)" }

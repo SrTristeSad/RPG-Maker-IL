@@ -117,6 +117,10 @@ public:
             catch(const std::exception& error) {showError("Tileset properties",error);}
         });
         auto* game = menuBar()->addMenu("&Game");
+        startPosition_=game->addAction("Set Player Start...");
+        character_=game->addAction("Import Player Sprite...");
+        connect(startPosition_,&QAction::triggered,this,[this]{setPlayerStart();});
+        connect(character_,&QAction::triggered,this,[this]{importPlayerSprite();});
         auto* test = game->addAction("Test runtime");
         test->setShortcut(QKeySequence(Qt::Key_F12));
         connect(test,&QAction::triggered,this,[this]{ startRuntime(); });
@@ -188,9 +192,12 @@ public:
             if(edits_->grid().tile(1,1,0)!=23) return false;
             removeLeafMap(copy);
             if(selectedMap_!=interior) return false;
+            document_->playerStart=il::PlayerStart{interior,{1,1}};
+            document_->characterPng=makeSheet(96,128);
             writeDocument(target);
             if (dirty_ || path_ != target) return false;
             readDocument(target);
+            if(!document_->playerStart || document_->playerStart->map!=interior || document_->playerStart->cell.x!=1 || document_->characterPng.empty())return false;
             if(document_->maps.size()!=1 || document_->maps[0].id!=interior || document_->maps[0].parent!=il::initialMapId || document_->maps[0].grid.width()!=6 || document_->maps[0].grid.tile(1,1,0)!=23 || document_->nextMapId!=copy+1) return false;
             if (dirty_ || document_->project.title != "Smoke test" ||
                 document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3 || document_->properties.flags(il::importedTileBase+1)!=(il::blockAll|il::damageFlag)) return false;
@@ -217,6 +224,7 @@ private:
     std::map<il::MapId,il::MapEdit> histories_;
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
+    QAction *startPosition_=nullptr,*character_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
@@ -228,6 +236,8 @@ private:
         close_->setEnabled(open);
         import_->setEnabled(open);
         properties_->setEnabled(open);
+        startPosition_->setEnabled(open);
+        character_->setEnabled(open);
         mapNew_->setEnabled(open);
         mapEdit_->setEnabled(open);
         mapCopy_->setEnabled(open);
@@ -365,6 +375,9 @@ private:
         auto infos=il::mapInfos(*document_);
         for(auto& info:infos) if(info.id==selectedMap_) {info.name=name;info.parent=parent;info.width=width;info.height=height;}
         il::validateMapCatalog(infos,document_->nextMapId);
+        if(document_->playerStart && document_->playerStart->map==selectedMap_ &&
+           (document_->playerStart->cell.x>=width || document_->playerStart->cell.y>=height))
+            throw std::invalid_argument("Move the player start before cropping this map");
         const bool resized=width!=edits_->grid().width() || height!=edits_->grid().height();
         auto grid=il::resizeMap(edits_->grid(),width,height);
         if(selectedMap_==il::initialMapId) {
@@ -380,6 +393,9 @@ private:
     }
     void deleteMap() {
         if(!document_ || selectedMap_==il::initialMapId) return;
+        if(document_->playerStart && document_->playerStart->map==selectedMap_) {
+            QMessageBox::warning(this,"Delete map","Move the player start to another map first.");return;
+        }
         for(const auto& map:document_->maps) if(map.parent==selectedMap_) {
             QMessageBox::warning(this,"Delete map","Move or delete child maps first.");return;
         }
@@ -389,6 +405,7 @@ private:
     }
     void removeLeafMap(il::MapId id) {
         if(!document_ || id==il::initialMapId) throw std::invalid_argument("Cannot remove initial map");
+        if(document_->playerStart && document_->playerStart->map==id) throw std::invalid_argument("Map contains player start");
         for(const auto& map:document_->maps) if(map.parent==id) throw std::invalid_argument("Map has children");
         const auto it=std::find_if(document_->maps.begin(),document_->maps.end(),[&](const auto& map){return map.id==id;});
         if(it==document_->maps.end()) throw std::invalid_argument("Unknown map");
@@ -482,15 +499,67 @@ private:
         } catch (const std::exception& error) { showError("Tileset import failed",error); }
     }
 
+    void setPlayerStart() {
+        if(!document_ || !edits_) return;
+        QDialog dialog(this);dialog.setWindowTitle("Player Start");
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* form=new QFormLayout;layout->addLayout(form);
+        auto* x=new QSpinBox;auto* y=new QSpinBox;
+        x->setRange(0,edits_->grid().width()-1);y->setRange(0,edits_->grid().height()-1);
+        if(document_->playerStart && document_->playerStart->map==selectedMap_) {
+            x->setValue(document_->playerStart->cell.x);y->setValue(document_->playerStart->cell.y);
+        } else if(auto spawn=il::findSpawn(edits_->grid(),document_->properties)) {x->setValue(spawn->x);y->setValue(spawn->y);}
+        form->addRow("Map",new QLabel(QString::number(selectedMap_)));
+        form->addRow("X",x);form->addRow("Y",y);
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        if(dialog.exec()!=QDialog::Accepted)return;
+        bool passable=false;
+        for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
+            if(il::tilePassable(edits_->grid(),document_->properties,x->value(),y->value(),dir))passable=true;
+        if(!passable){QMessageBox::warning(this,"Player Start","Choose a passable tile.");return;}
+        document_->playerStart=il::PlayerStart{selectedMap_,{x->value(),y->value()}};
+        dirty_=true;refresh();
+    }
+    void importPlayerSprite() {
+        if(!document_)return;
+        const auto path=QFileDialog::getOpenFileName(this,"Import Player Sprite (3 x 4)",{}, "PNG image (*.png)");
+        if(path.isEmpty())return;
+        try {
+            QFile file(path);
+            if(!file.open(QIODevice::ReadOnly) || file.size()>static_cast<qint64>(il::maxTilesetBytes))
+                throw std::runtime_error("Cannot read PNG or file exceeds 2 MiB");
+            const auto bytes=file.read(static_cast<qint64>(il::maxTilesetBytes)+1);
+            if(bytes.isEmpty() || file.error()!=QFileDevice::NoError || !file.atEnd())
+                throw std::runtime_error("Cannot read complete PNG");
+            const std::string png(bytes.constData(),static_cast<std::size_t>(bytes.size()));
+            const auto size=il::characterSheetSize(png);
+            const auto image=QImage::fromData(bytes,"PNG");
+            if(image.isNull() || image.width()!=size.width || image.height()!=size.height)
+                throw std::invalid_argument("Cannot decode player PNG");
+            document_->characterPng=png;dirty_=true;refresh();
+        } catch(const std::exception& error){showError("Player sprite import failed",error);}
+    }
     void startRuntime() {
-        if (!document_ || !saveProject(false)) return;
+        if(!document_) return;
+        if(document_->playerStart) {
+            const auto& start=*document_->playerStart;
+            const auto& map=histories_.at(start.map).grid();
+            bool passable=false;
+            for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
+                if(il::tilePassable(map,document_->properties,start.cell.x,start.cell.y,dir))passable=true;
+            if(!passable){QMessageBox::warning(this,"Player Start","The configured start is no longer passable.");return;}
+        }
+        if(!saveProject(false))return;
 #ifdef Q_OS_WIN
         const QString name=QStringLiteral("il_runtime.exe");
 #else
         const QString name=QStringLiteral("il_runtime");
 #endif
         const auto path=QDir(QCoreApplication::applicationDirPath()).filePath(name);
-        if (!QProcess::startDetached(path,QStringList{path_,QString::number(selectedMap_)}))
+        if (!QProcess::startDetached(path,QStringList{path_,QString::number(document_->playerStart?document_->playerStart->map:selectedMap_)}))
             QMessageBox::critical(this,QStringLiteral("Runtime"),QStringLiteral("Unable to start the independent runtime."));
     }
 };

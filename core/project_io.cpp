@@ -49,7 +49,17 @@ std::string fromHex(std::string_view hex) {
 
 void validateDocument(const ProjectDocument& d) {
     validateSheets(d.sheets);
-    validateMapCatalog(mapInfos(d),d.nextMapId);
+    const auto infos=mapInfos(d);
+    validateMapCatalog(infos,d.nextMapId);
+    if(d.playerStart) {
+        const auto& start=*d.playerStart;
+        bool valid=false;
+        for(const auto& map:infos)
+            if(map.id==start.map && start.cell.x>=0 && start.cell.y>=0 &&
+                start.cell.x<map.width && start.cell.y<map.height) valid=true;
+        if(!valid) throw std::invalid_argument("Invalid player start");
+    }
+    if(!d.characterPng.empty()) characterSheetSize(d.characterPng);
     const auto error = validate(d.project);
     if (!error.empty()) throw std::invalid_argument(error);
     if (d.project.title.size() > maxTitleBytes)
@@ -159,6 +169,8 @@ std::string encodeProject(const ProjectDocument& d) {
     for(const auto& entry:d.properties.entries())
         properties.push_back(Json::array({entry.first,entry.second}));
     root["tileProperties"]=std::move(properties);
+    if(d.playerStart) root["playerStart"]=Json::array({d.playerStart->map,d.playerStart->cell.x,d.playerStart->cell.y});
+    if(!d.characterPng.empty()) root["characterPng"]=toHex(d.characterPng);
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -233,6 +245,13 @@ ProjectDocument decodeProject(std::string_view text) {
             result.maps.push_back({info.id,info.parent,info.name,decodeMap(maps.at(i),info.width,info.height)});
         }
     }
+    if(root.contains("playerStart")) {
+        const auto& start=root.at("playerStart");
+        if(!start.is_array() || start.size()!=3) throw std::invalid_argument("Invalid player start");
+        result.playerStart=PlayerStart{static_cast<MapId>(integer(start.at(0),maxMapId)),
+            {static_cast<int>(integer(start.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(start.at(2),MapGrid::maxDimension-1))}};
+    }
+    if(root.contains("characterPng")) result.characterPng=fromHex(root.at("characterPng").get_ref<const std::string&>());
     validateDocument(result);
     return result;
 }

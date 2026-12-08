@@ -4,6 +4,8 @@
 #include "tileset.hpp"
 #include "tile_properties.hpp"
 #include "map_catalog.hpp"
+#include "player.hpp"
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -18,6 +20,8 @@ struct ProjectDocument {
     std::string initialMapName="MAP001";
     std::vector<MapRecord> maps{};
     MapId nextMapId=2;
+    std::optional<PlayerStart> playerStart{};
+    std::string characterPng{};
 };
 std::vector<MapInfo> mapInfos(const ProjectDocument& document);
 std::string encodeProject(const ProjectDocument& document);

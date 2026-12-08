@@ -57,10 +57,14 @@ int main() {
     doc.maps[0].grid.setTile(2,3,3,71);
     doc.maps[0].grid.setChannel(2,3,il::MapGrid::regionChannel,43);
     doc.nextMapId=3;
+    doc.playerStart=il::PlayerStart{2,{2,3}};
+    doc.characterPng=sizedHeader(std::string("\0\0\0\x60\0\0\0\x80",8));
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.playerStart && decoded.playerStart->map==2 && decoded.playerStart->cell.x==2 && decoded.playerStart->cell.y==3);
+    CHECK(decoded.characterPng==doc.characterPng);
     CHECK(decoded.initialMapName=="World" && decoded.nextMapId==3 && decoded.maps.size()==1);
     CHECK(decoded.maps[0].id==2 && decoded.maps[0].parent==1 && decoded.maps[0].grid.tile(2,3,3)==71 && decoded.maps[0].grid.region(2,3)==43);
     CHECK(decoded.properties.entries()==doc.properties.entries());
@@ -77,6 +81,8 @@ int main() {
         return rejects([&]{ il::decodeProject(changed); });
     };
     CHECK(invalid("\"version\":1","\"version\":2"));
+    CHECK(invalid("\"playerStart\":[2,2,3]","\"playerStart\":[2,3,3]"));
+    CHECK(invalid("\"playerStart\":[2,2,3]","\"playerStart\":[999,2,3]"));
     CHECK(invalid("\"nextMapId\":3","\"nextMapId\":2"));
     CHECK(invalid("\"parent\":1","\"parent\":2"));
     CHECK(invalid("\"tileProperties\":[[1024,48],[1025,271]]","\"tileProperties\":[[1024,65535]]"));

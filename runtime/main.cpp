@@ -25,6 +25,21 @@ bool testLua() {
 }
 struct SDLSession {~SDLSession(){SDL_Quit();}};
 void require(bool ok) {if(!ok) throw std::runtime_error(SDL_GetError());}
+using TexturePtr=std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)>;
+TexturePtr loadCharacter(SDL_Renderer* r,const std::string& png) {
+    TexturePtr texture(nullptr,SDL_DestroyTexture);
+    if(png.empty()) return texture;
+    const auto expected=il::characterSheetSize(png);
+    auto* io=SDL_IOFromConstMem(png.data(),png.size());
+    if(!io) throw std::runtime_error(SDL_GetError());
+    texture.reset(IMG_LoadTexture_IO(r,io,true));
+    if(!texture) throw std::runtime_error(SDL_GetError());
+    float w=0,h=0;require(SDL_GetTextureSize(texture.get(),&w,&h));
+    if(w!=expected.width || h!=expected.height) throw std::runtime_error("Character PNG size mismatch");
+    require(SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST));
+    require(SDL_SetTextureBlendMode(texture.get(),SDL_BLENDMODE_BLEND));
+    return texture;
+}
 struct Textures {
     std::array<SDL_Texture*,9> values{};
     std::array<il::SheetSize,9> sizes{};
@@ -80,7 +95,7 @@ void drawTile(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,int x,int
     // Diagnostic color for unavailable graphics; no proprietary assets.
     solid(r,dest,static_cast<Uint8>(70+(id*47u)%130),static_cast<Uint8>(70+(id*79u)%130),static_cast<Uint8>(70+(id*23u)%130));
 }
-void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick) {
+void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize) {
     auto camera=player?il::followCamera(player->visualX(),player->visualY(),map.width(),map.height(),tileSize,viewW,viewH):il::Camera{0,0};
     camera.x=std::floor(camera.x);camera.y=std::floor(camera.y);
     require(SDL_SetRenderDrawColor(r,24,28,32,255));require(SDL_RenderClear(r));
@@ -101,7 +116,12 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
         }
         if(pass==0 && player){
             const float x=player->visualX()*48-camera.x,y=player->visualY()*48-camera.y;
-            // Temporary character marker, with direction and walking animation.
+            if(character) {
+                const auto frame=il::characterFrame(characterSize,player->facing(),player->animationColumn());
+                texturePart(r,character,{frame.x,frame.y,frame.width,frame.height},
+                    {x+24-frame.width/2.0f,y+48-frame.height,static_cast<float>(frame.width),static_cast<float>(frame.height)});
+            } else {
+            // Temporary character marker when no sheet is assigned.
             const float swing=player->moving()?std::sin(player->visualX()*12+player->visualY()*12)*4:0;
             solid(r,{x+12,y+40,24,6},0,0,0,110);
             solid(r,{x+14,y+28,8,16+swing},55,71,91);
@@ -110,6 +130,7 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
             solid(r,{x+14,y+2,20,18},237,195,155);
             const auto d=player->facing();
             if(d!=il::Direction::Up) solid(r,{x+(d==il::Direction::Left?16:d==il::Direction::Right?29:20),y+9,4,4},45,38,34);
+            }
         }
     }
     require(SDL_RenderPresent(r));
@@ -119,9 +140,12 @@ il::ProjectDocument sampleProject(){
     for(int y=0;y<18;++y)for(int x=0;x<24;++x)d.map.setTile(x,y,0,1);
     for(int y=3;y<12;++y)d.map.setTile(7,y,2,1025);
     d.properties.set(1025,il::blockAll);
-    constexpr unsigned char png[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,48,0,0,0,48,8,6,0,0,0,87,2,249,135,0,0,0,100,73,68,65,84,120,156,237,207,49,13,0,32,0,192,48,116,226,0,107,152,4,17,28,13,201,142,253,221,152,123,157,159,27,26,208,128,6,52,160,1,13,104,64,3,26,208,128,6,52,160,1,13,104,64,3,26,208,128,6,52,160,1,13,104,64,3,26,208,128,6,52,160,1,13,104,64,3,26,208,128,6,52,160,1,13,104,64,3,26,208,128,6,52,160,1,13,104,64,3,26,208,128,6,52,160,1,13,104,192,107,23,209,222,205,60,132,44,164,102,0,0,0,0,73,69,78,68,174,66,96,130};
+    constexpr unsigned char png[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,48,0,0,0,48,1,0,0,0,0,127,121,196,42,0,0,1,91,73,68,65,84,120,1,1,80,1,175,254,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,170,170,170,170,170,170,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,0,85,85,85,85,85,85,197,208,143,113,178,136,47,60,0,0,0,0,73,69,78,68,174,66,96,130};
     d.sheets[0]=std::string(reinterpret_cast<const char*>(png),sizeof(png));
     d.map.setTile(1,0,2,il::importedTileBase);
+    constexpr unsigned char character[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,24,0,0,0,32,1,0,0,0,0,32,37,133,149,0,0,0,139,73,68,65,84,120,1,1,128,0,127,255,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,0,170,170,170,0,170,170,170,0,170,170,170,0,170,170,170,0,85,85,85,0,85,85,85,0,85,85,85,0,85,85,85,116,180,47,209,171,101,191,235,0,0,0,0,73,69,78,68,174,66,96,130};
+    d.characterPng=std::string(reinterpret_cast<const char*>(character),sizeof(character));
+    d.playerStart=il::PlayerStart{il::initialMapId,{0,0}};
     return d;
 }
 }
@@ -131,7 +155,7 @@ int main(int argc,char** argv){
         if(argc>1 && std::string_view(argv[1])=="--self-test") return 0;
         const bool smoke=argc>1 && std::string_view(argv[1])=="--smoke-test";
         auto document=smoke || argc==1?sampleProject():il::loadProject(std::filesystem::u8path(argv[1]));
-        il::MapId mapId=il::initialMapId;
+        il::MapId mapId=document.playerStart?document.playerStart->map:il::initialMapId;
         if(!smoke && argc>2){
             std::size_t consumed=0;
             const auto raw=std::stoul(argv[2],&consumed);
@@ -153,8 +177,17 @@ int main(int argc,char** argv){
         require(created);
         require(SDL_SetRenderDrawBlendMode(renderer.get(),SDL_BLENDMODE_BLEND));
         Textures textures;textures.load(renderer.get(),document.sheets);
+        auto character=loadCharacter(renderer.get(),document.characterPng);
+        const auto characterSize=document.characterPng.empty()?il::SheetSize{}:il::characterSheetSize(document.characterPng);
         std::optional<il::Player> player;
-        if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
+        if(document.playerStart && document.playerStart->map==mapId) {
+            const auto cell=document.playerStart->cell;
+            bool passable=false;
+            for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
+                if(il::tilePassable(*map,document.properties,cell.x,cell.y,dir))passable=true;
+            if(!passable)throw std::runtime_error("Configured player start is blocked");
+            player.emplace(cell);
+        } else if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
         if(smoke){
             if(!player || !player->step(*map,document.properties,il::Direction::Right))return 5;
             player->update(1.0f);
@@ -177,7 +210,7 @@ int main(int argc,char** argv){
                 else if(keys[SDL_SCANCODE_UP]||keys[SDL_SCANCODE_W])player->step(*map,document.properties,il::Direction::Up);
             }
             last=now;
-            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250));
+            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize);
             if(!smoke)SDL_Delay(16);
         }while(running && !smoke);
         return 0;

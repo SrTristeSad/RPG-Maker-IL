@@ -19,6 +19,8 @@ constexpr int tilesetMaxSide = 768;
 constexpr TileId importedTileBase = 1024;
 constexpr TileId importedTilesPerSheet = 256;
 struct SheetSize { int width; int height; };
+// Bounded PNG header inspection, without tile-size restrictions.
+SheetSize pngImageSize(std::string_view png);
 SheetSize pngSheetSize(std::string_view png);
 void validateSheets(const TilesetSheets& sheets);
 }
