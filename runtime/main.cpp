@@ -685,6 +685,7 @@ int main(int argc,char** argv){
             if(field.open && (escape || toggleField)){field.open=false;field.confirm=false;last=now;continue;}
             if(toggleField && !battle && !sequence.active() && !pendingEncounter && player && !player->moving()){field.open=true;field.notice.clear();}
             if(field.open){
+                field.actor=party.actors.empty()?0:std::min(field.actor,party.actors.size()-1);
                 if(returnTitle){front.show(Screen::ReturnTitle);last=now;continue;}
                 if(showOptions){front.optionsReturn=Screen::Play;front.show(Screen::Options);last=now;continue;}
                 if(fieldMode>=0){field.mode=static_cast<FieldMode>(fieldMode);field.selection=0;field.notice.clear();field.confirm=false;}
