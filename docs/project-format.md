@@ -51,3 +51,6 @@ Trigger 3 selects Parallel. Optional page fields `route` (up to 128 D/L/R/U char
 Optional `commonEvents` contains records `{id,name,commands}` with command syntax identical to page commands. Kind 13 calls a common event by `index`. IDs 1–999, up to 256 definitions and 128 commands each; missing references, cycles and excessive expansion rejected. Legacy projects default to an empty library.
 
 Command kind 14 is a Lua script stored in `text` (1–8192 bytes). It is forbidden in parallel events, including nested common calls. Older builds cannot load the new command kind.
+
+## RPG database foundation
+Optional `database` contains `actors`, `classes`, `items` arrays. Stable numeric IDs 1–999 within each table; existing projects without database load empty tables. Actor fields: id, name, nickname, profile, classId, initialLevel, maxLevel; classes have id, name, base and growth arrays of eight parameters (HP, MP, ATK, DEF, MAT, MDF, AGI, LUK); items have id, name, description, icon, price, consumable, scope (0 none, 1 one ally, 2 all allies), recoverHP and recoverMP. Actor class references must exist. Classes use provisional linear growth with bounded integer values. F9 opens the database dialog; staged edits are committed only on OK. Runtime party, inventory, item use, skill learning, parameter curves and additional tables are not yet integrated.

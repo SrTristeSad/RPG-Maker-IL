@@ -52,6 +52,7 @@ void validateDocument(const ProjectDocument& d) {
     const auto infos=mapInfos(d);
     validateMapCatalog(infos,d.nextMapId);
     validateEvents(d.events,infos,d.commonEvents);
+    validateDatabase(d.database);
     if(d.playerStart) {
         const auto& start=*d.playerStart;
         bool valid=false;
@@ -205,6 +206,14 @@ std::string encodeProject(const ProjectDocument& d) {
         common.push_back(Json{{"id",e.id},{"name",e.name},{"commands",std::move(commands)}});
     }
     root["commonEvents"]=std::move(common);
+    Json actors=Json::array(),classes=Json::array(),items=Json::array();
+    for(const auto& a:d.database.actors)actors.push_back(Json{{"id",a.id},{"name",a.name},{"nickname",a.nickname},
+        {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel}});
+    for(const auto& c:d.database.classes)classes.push_back(Json{{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth}});
+    for(const auto& item:d.database.items)items.push_back(Json{{"id",item.id},{"name",item.name},{"description",item.description},
+        {"icon",item.icon},{"price",item.price},{"consumable",item.consumable},{"scope",static_cast<int>(item.scope)},
+        {"recoverHP",item.recoverHP},{"recoverMP",item.recoverMP}});
+    root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -354,6 +363,32 @@ ProjectDocument decodeProject(std::string_view text) {
             }
             result.events.push_back(std::move(event));
         }
+    }
+    if(root.contains("database")){
+        const auto& db=root.at("database");
+        if(!db.is_object())throw std::invalid_argument("Invalid database object");
+        const auto readList=[&](const char* name)->const Json&{
+            const auto& list=db.at(name);
+            if(!list.is_array() || list.size()>maxRecordId)throw std::invalid_argument("Invalid database table");
+            return list;
+        };
+        const auto id=[&](const Json& row,const char* key){return static_cast<RecordId>(integer(row.at(key),maxRecordId));};
+        const auto number=[&](const Json& row,const char* key,int max){return static_cast<int>(integer(row.at(key),max));};
+        const auto params=[&](const Json& row,const char* key){
+            const auto& list=row.at(key);Parameters values{};
+            if(!list.is_array() || list.size()!=values.size())throw std::invalid_argument("Expected eight parameters");
+            for(std::size_t i=0;i<values.size();++i)values[i]=static_cast<int>(integer(list.at(i),maxParameter));
+            return values;
+        };
+        for(const auto& row:readList("actors"))result.database.actors.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),row.at("nickname").get<std::string>(),row.at("profile").get<std::string>(),
+            id(row,"classId"),number(row,"initialLevel",maxActorLevel),number(row,"maxLevel",maxActorLevel)});
+        for(const auto& row:readList("classes"))result.database.classes.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),params(row,"base"),params(row,"growth")});
+        for(const auto& row:readList("items"))result.database.items.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
+            number(row,"price",maxItemPrice),row.at("consumable").get<bool>(),static_cast<ItemScope>(number(row,"scope",2)),
+            number(row,"recoverHP",maxParameter),number(row,"recoverMP",maxParameter)});
     }
     validateDocument(result);
     return result;

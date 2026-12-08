@@ -2,6 +2,7 @@
 #include "autotile.hpp"
 #include "map_workspace.hpp"
 #include "event_dialog.hpp"
+#include "database_dialog.hpp"
 #include <QApplication>
 #include <QMainWindow>
 #include <QMenuBar>
@@ -109,6 +110,11 @@ public:
         tools->addSeparator(); tools->addAction(undo_); tools->addAction(redo_);
         workspace_->installActions(draw,layer,scale,tools);
         auto* resource=menuBar()->addMenu("&Tools");
+        database_=resource->addAction("Database...");
+        database_->setShortcut(QKeySequence(Qt::Key_F9));
+        connect(database_,&QAction::triggered,this,[this]{
+            if(document_ && editDatabase(this,document_->database)){dirty_=true;refresh();}
+        });
         import_=resource->addAction("Import Tileset PNG...");
         connect(import_,&QAction::triggered,this,[this]{ importTileset(); });
         properties_=resource->addAction("Tileset Properties...");
@@ -236,7 +242,7 @@ private:
     std::map<il::MapId,il::MapEdit> histories_;
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
-    QAction *events_=nullptr,*commonEvents_=nullptr;
+    QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
     QAction *startPosition_=nullptr,*character_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
@@ -249,6 +255,7 @@ private:
         close_->setEnabled(open);
         import_->setEnabled(open);
         properties_->setEnabled(open);
+        database_->setEnabled(open);
         events_->setEnabled(open);
         commonEvents_->setEnabled(open);
         workspace_->setEvents(open?document_->events:std::vector<il::MapEvent>{},selectedMap_);

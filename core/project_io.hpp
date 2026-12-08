@@ -6,6 +6,7 @@
 #include "map_catalog.hpp"
 #include "player.hpp"
 #include "events.hpp"
+#include "database.hpp"
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -25,6 +26,7 @@ struct ProjectDocument {
     std::string characterPng{};
     std::vector<MapEvent> events{};
     CommonEvents commonEvents{};
+    Database database{};
 };
 std::vector<MapInfo> mapInfos(const ProjectDocument& document);
 std::string encodeProject(const ProjectDocument& document);

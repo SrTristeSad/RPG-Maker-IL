@@ -71,10 +71,16 @@ int main() {
     doc.commonEvents.push_back({1,"Shared",{{il::CommandKind::AddVariable,"",{},3,2}}});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::CallCommon,"",{},1});
     doc.commonEvents[0].commands.push_back({il::CommandKind::Script,"game.set_switch(1,true)"});
+    doc.database.classes.push_back({1,"Warrior"});
+    doc.database.actors.push_back({1,"Hero","Knight","Profile",1,2,99});
+    doc.database.items.push_back({1,"Potion","Recover HP",2,50,true,il::ItemScope::OneAlly,100,0});
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.actors.size()==1 && decoded.database.actors[0].classId==1 && decoded.database.actors[0].initialLevel==2);
+    CHECK(decoded.database.classes.size()==1 && decoded.database.classes[0].growth[0]==20);
+    CHECK(decoded.database.items.size()==1 && decoded.database.items[0].recoverHP==100 && decoded.database.items[0].price==50);
     CHECK(decoded.commonEvents[0].commands.back().kind==il::CommandKind::Script && decoded.commonEvents[0].commands.back().text=="game.set_switch(1,true)");
     CHECK(decoded.commonEvents.size()==1 && decoded.commonEvents[0].name=="Shared" && decoded.commonEvents[0].commands[0].value==2);
     CHECK(decoded.events[0].pages[0].route=="RDLU" && decoded.events[0].pages[0].routeInterval==400 && !decoded.events[0].pages[0].repeatRoute && decoded.events[0].pages[0].skipBlocked);
