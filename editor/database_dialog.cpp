@@ -19,6 +19,7 @@
 #include <array>
 #include <stdexcept>
 #include <utility>
+#include <type_traits>
 namespace {
 QString str(const std::string& s){return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size()));}
 std::string utf8(const QString& s){return s.toUtf8().toStdString();}
@@ -44,7 +45,19 @@ bool editActor(QWidget* parent,il::ActorRecord& a,const il::Database& db){
     auto* level=number(1,il::maxActorLevel,a.initialLevel);auto* max=number(1,il::maxActorLevel,a.maxLevel);
     form->addRow("Name",name);form->addRow("Nickname",nick);form->addRow("Class",klass);
     form->addRow("Initial Level",level);form->addRow("Max Level",max);form->addRow("Profile",profile);
+    auto* weapon=new QComboBox;weapon->addItem("(None)",0u);
+    for(const auto& w:db.weapons)weapon->addItem(str(w.name),static_cast<quint32>(w.id));
+    weapon->setCurrentIndex(weapon->findData(static_cast<quint32>(a.weaponId)));form->addRow("Weapon",weapon);
+    std::array<QComboBox*,4> armor{};
+    const char* labels[]={"Shield","Head","Body","Accessory"};
+    for(int i=0;i<4;++i){
+        armor[i]=new QComboBox;armor[i]->addItem("(None)",0u);
+        for(const auto& item:db.armors)if(static_cast<int>(item.slot)==i)armor[i]->addItem(str(item.name),static_cast<quint32>(item.id));
+        armor[i]->setCurrentIndex(armor[i]->findData(static_cast<quint32>(a.armorIds[i])));form->addRow(labels[i],armor[i]);
+    }
     if(!acceptDialog(dialog,layout))return false;
+    a.weaponId=weapon->currentData().toUInt();
+    for(int i=0;i<4;++i)a.armorIds[i]=armor[i]->currentData().toUInt();
     a.name=utf8(name->text().trimmed());a.nickname=utf8(nick->text());a.profile=utf8(profile->toPlainText());
     a.classId=klass->currentData().toUInt();a.initialLevel=level->value();a.maxLevel=max->value();return true;
 }
@@ -89,6 +102,40 @@ bool editItem(QWidget* parent,il::ItemRecord& item){
     item.name=utf8(name->text().trimmed());item.description=utf8(description->toPlainText());
     item.icon=icon->value();item.price=price->value();item.consumable=consumable->isChecked();item.scope=static_cast<il::ItemScope>(scope->currentIndex());
     item.recoverHP=hp->value();item.recoverMP=mp->value();return true;
+}
+bool editSkill(QWidget* parent,il::SkillRecord& s,const il::Database&){
+    QDialog dialog(parent);dialog.setWindowTitle("Skill");dialog.resize(510,420);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* name=new QLineEdit(str(s.name));name->setMaxLength(128);auto* description=new QPlainTextEdit(str(s.description));
+    auto* icon=number(0,65535,s.icon);auto* mp=number(0,il::maxParameter,s.mpCost);auto* tp=number(0,100,s.tpCost);
+    auto* power=number(0,il::maxParameter,s.power);
+    auto* scope=new QComboBox;scope->addItems({"One Enemy","All Enemies","One Ally","All Allies","User"});scope->setCurrentIndex(static_cast<int>(s.scope));
+    auto* effect=new QComboBox;effect->addItems({"Physical Damage","Magic Damage","Recover HP","Recover MP"});effect->setCurrentIndex(static_cast<int>(s.effect));
+    form->addRow("Name",name);form->addRow("Description",description);form->addRow("Icon",icon);form->addRow("MP Cost",mp);form->addRow("TP Cost",tp);
+    form->addRow("Scope",scope);form->addRow("Effect",effect);form->addRow("Power",power);
+    if(!acceptDialog(dialog,layout))return false;
+    s.name=utf8(name->text().trimmed());s.description=utf8(description->toPlainText());s.icon=icon->value();
+    s.mpCost=mp->value();s.tpCost=tp->value();s.power=power->value();s.scope=static_cast<il::SkillScope>(scope->currentIndex());
+    s.effect=static_cast<il::SkillEffect>(effect->currentIndex());return true;
+}
+template<class Equipment>
+bool editEquipment(QWidget* parent,Equipment& item,const il::Database&){
+    constexpr bool armor=std::is_same_v<Equipment,il::ArmorRecord>;
+    QDialog dialog(parent);dialog.setWindowTitle(armor?"Armor":"Weapon");dialog.resize(500,480);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* name=new QLineEdit(str(item.name));name->setMaxLength(128);auto* description=new QPlainTextEdit(str(item.description));
+    auto* icon=number(0,65535,item.icon);auto* price=number(0,il::maxItemPrice,item.price);
+    form->addRow("Name",name);form->addRow("Description",description);form->addRow("Icon",icon);form->addRow("Price",price);
+    QComboBox* slot=nullptr;
+    if constexpr(armor){slot=new QComboBox;slot->addItems({"Shield","Head","Body","Accessory"});slot->setCurrentIndex(static_cast<int>(item.slot));form->addRow("Slot",slot);}
+    const char* labels[]={"Max HP","Max MP","Attack","Defense","M. Attack","M. Defense","Agility","Luck"};
+    std::array<QSpinBox*,8> values{};
+    for(int i=0;i<8;++i){values[i]=number(-il::maxParameter,il::maxParameter,item.bonus[i]);form->addRow(labels[i],values[i]);}
+    if(!acceptDialog(dialog,layout))return false;
+    item.name=utf8(name->text().trimmed());item.description=utf8(description->toPlainText());item.icon=icon->value();item.price=price->value();
+    for(int i=0;i<8;++i)item.bonus[i]=values[i]->value();
+    if constexpr(armor)item.slot=static_cast<il::ArmorSlot>(slot->currentIndex());
+    return true;
 }
 template<class Record,class Edit>
 QWidget* makeTable(QDialog& dialog,il::Database& staged,std::vector<Record> il::Database::* member,Edit edit,bool& changed,const char* prefix){
@@ -136,7 +183,10 @@ bool editDatabase(QWidget* parent,il::Database& database){
     auto* layout=new QVBoxLayout(&dialog);auto* tabs=new QTabWidget;layout->addWidget(tabs,1);
     tabs->addTab(makeTable(dialog,staged,&il::Database::actors,editActor,changed,"Actor"),"Actors");
     tabs->addTab(makeTable(dialog,staged,&il::Database::classes,[](QWidget* p,il::ClassRecord& c,const il::Database&){return editClass(p,c);},changed,"Class"),"Classes");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::skills,editSkill,changed,"Skill"),"Skills");
     tabs->addTab(makeTable(dialog,staged,&il::Database::items,[](QWidget* p,il::ItemRecord& i,const il::Database&){return editItem(p,i);},changed,"Item"),"Items");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::weapons,editEquipment<il::WeaponRecord>,changed,"Weapon"),"Weapons");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::armors,editEquipment<il::ArmorRecord>,changed,"Armor"),"Armors");
     if(!acceptDialog(dialog,layout) || !changed)return false;
     database=std::move(staged);return true;
 }

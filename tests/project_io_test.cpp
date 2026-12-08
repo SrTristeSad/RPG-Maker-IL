@@ -74,10 +74,18 @@ int main() {
     doc.database.classes.push_back({1,"Warrior"});
     doc.database.actors.push_back({1,"Hero","Knight","Profile",1,2,99});
     doc.database.items.push_back({1,"Potion","Recover HP",2,50,true,il::ItemScope::OneAlly,100,0});
+    doc.database.skills.push_back({1,"Fire","",1,4,0,20,il::SkillScope::OneEnemy,il::SkillEffect::MagicDamage});
+    il::WeaponRecord sword;sword.id=1;sword.name="Sword";sword.bonus[2]=12;doc.database.weapons.push_back(sword);
+    il::ArmorRecord armor;armor.id=1;armor.name="Plate";armor.bonus[6]=-3;doc.database.armors.push_back(armor);
+    doc.database.actors[0].weaponId=1;doc.database.actors[0].armorIds[2]=1;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.skills.size()==1 && decoded.database.skills[0].mpCost==4);
+    CHECK(decoded.database.weapons.size()==1 && decoded.database.weapons[0].bonus[2]==12);
+    CHECK(decoded.database.armors.size()==1 && decoded.database.armors[0].bonus[6]==-3);
+    CHECK(decoded.database.actors[0].weaponId==1 && decoded.database.actors[0].armorIds[2]==1);
     CHECK(decoded.database.actors.size()==1 && decoded.database.actors[0].classId==1 && decoded.database.actors[0].initialLevel==2);
     CHECK(decoded.database.classes.size()==1 && decoded.database.classes[0].growth[0]==20);
     CHECK(decoded.database.items.size()==1 && decoded.database.items[0].recoverHP==100 && decoded.database.items[0].price==50);

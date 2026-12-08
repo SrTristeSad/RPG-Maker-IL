@@ -78,7 +78,11 @@ std::string runLuaScript(std::string_view source,GameState& state,EventId event)
     auto& local=staged.selfSwitches[event];
     Budget budget;
     Context ctx{&staged,event,&local,&budget};
+#if LUA_VERSION_NUM >= 505
+    std::unique_ptr<lua_State,decltype(&lua_close)> vm(lua_newstate(allocate,&budget,luaL_makeseed(nullptr)),lua_close);
+#else
     std::unique_ptr<lua_State,decltype(&lua_close)> vm(lua_newstate(allocate,&budget),lua_close);
+#endif
     if(!vm)return "Cannot initialize Lua";
     auto* L=vm.get();
     *static_cast<Context**>(lua_getextraspace(L))=&ctx;

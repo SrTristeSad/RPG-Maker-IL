@@ -208,12 +208,18 @@ std::string encodeProject(const ProjectDocument& d) {
     root["commonEvents"]=std::move(common);
     Json actors=Json::array(),classes=Json::array(),items=Json::array();
     for(const auto& a:d.database.actors)actors.push_back(Json{{"id",a.id},{"name",a.name},{"nickname",a.nickname},
-        {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel}});
+        {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel},{"weaponId",a.weaponId},{"armorIds",a.armorIds}});
     for(const auto& c:d.database.classes)classes.push_back(Json{{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth}});
     for(const auto& item:d.database.items)items.push_back(Json{{"id",item.id},{"name",item.name},{"description",item.description},
         {"icon",item.icon},{"price",item.price},{"consumable",item.consumable},{"scope",static_cast<int>(item.scope)},
         {"recoverHP",item.recoverHP},{"recoverMP",item.recoverMP}});
-    root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)}};
+    Json skills=Json::array(),weapons=Json::array(),armors=Json::array();
+    for(const auto& s:d.database.skills)skills.push_back(Json{{"id",s.id},{"name",s.name},{"description",s.description},{"icon",s.icon},
+        {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)}});
+    for(const auto& w:d.database.weapons)weapons.push_back(Json{{"id",w.id},{"name",w.name},{"description",w.description},{"icon",w.icon},{"price",w.price},{"bonus",w.bonus}});
+    for(const auto& a:d.database.armors)armors.push_back(Json{{"id",a.id},{"name",a.name},{"description",a.description},{"icon",a.icon},{"price",a.price},{"bonus",a.bonus},{"slot",static_cast<int>(a.slot)}});
+    root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)},
+        {"skills",std::move(skills)},{"weapons",std::move(weapons)},{"armors",std::move(armors)}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -380,15 +386,44 @@ ProjectDocument decodeProject(std::string_view text) {
             for(std::size_t i=0;i<values.size();++i)values[i]=static_cast<int>(integer(list.at(i),maxParameter));
             return values;
         };
-        for(const auto& row:readList("actors"))result.database.actors.push_back({
+        for(const auto& row:readList("actors")){
+            ActorRecord actor{
             id(row,"id"),row.at("name").get<std::string>(),row.at("nickname").get<std::string>(),row.at("profile").get<std::string>(),
-            id(row,"classId"),number(row,"initialLevel",maxActorLevel),number(row,"maxLevel",maxActorLevel)});
+            id(row,"classId"),number(row,"initialLevel",maxActorLevel),number(row,"maxLevel",maxActorLevel)};
+            if(row.contains("weaponId"))actor.weaponId=id(row,"weaponId");
+            if(row.contains("armorIds")){
+                const auto& ids=row.at("armorIds");
+                if(!ids.is_array()||ids.size()!=4)throw std::invalid_argument("Expected four armor slots");
+                for(std::size_t i=0;i<4;++i)actor.armorIds[i]=static_cast<RecordId>(integer(ids.at(i),maxRecordId));
+            }
+            result.database.actors.push_back(std::move(actor));
+        }
         for(const auto& row:readList("classes"))result.database.classes.push_back({
             id(row,"id"),row.at("name").get<std::string>(),params(row,"base"),params(row,"growth")});
         for(const auto& row:readList("items"))result.database.items.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
             number(row,"price",maxItemPrice),row.at("consumable").get<bool>(),static_cast<ItemScope>(number(row,"scope",2)),
             number(row,"recoverHP",maxParameter),number(row,"recoverMP",maxParameter)});
+        const auto bonus=[&](const Json& row){
+            const auto& list=row.at("bonus");Parameters values{};
+            if(!list.is_array()||list.size()!=8)throw std::invalid_argument("Expected eight equipment bonuses");
+            for(std::size_t i=0;i<8;++i){
+                const auto& v=list.at(i);
+                if(!v.is_number_integer() || (v.is_number_unsigned() && v.get<std::uint64_t>()>maxParameter))throw std::invalid_argument("Invalid equipment bonus");
+                const auto n=v.get<std::int64_t>();if(n < -maxParameter || n>maxParameter)throw std::invalid_argument("Invalid equipment bonus");
+                values[i]=static_cast<int>(n);
+            }
+            return values;
+        };
+        if(db.contains("skills"))for(const auto& row:readList("skills"))result.database.skills.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
+            number(row,"mpCost",maxParameter),number(row,"tpCost",100),number(row,"power",maxParameter),
+            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3))});
+        if(db.contains("weapons"))for(const auto& row:readList("weapons"))result.database.weapons.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row)});
+        if(db.contains("armors"))for(const auto& row:readList("armors"))result.database.armors.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row),
+            static_cast<ArmorSlot>(number(row,"slot",3))});
     }
     validateDocument(result);
     return result;
