@@ -1,4 +1,6 @@
 #pragma once
-#include "database.hpp"
+#include "project_io.hpp"
+#include <functional>
 class QWidget;
-bool editDatabase(QWidget* parent,il::Database& database);
+using TilePropertiesEditor=std::function<bool(QWidget*,il::TileProperties&)>;
+bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TilePropertiesEditor& editTiles);

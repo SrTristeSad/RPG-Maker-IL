@@ -1,4 +1,10 @@
 #include "database_dialog.hpp"
+#include "event_dialog.hpp"
+#include <QFileDialog>
+#include <QFile>
+#include <QImage>
+#include <QPixmap>
+#include <QTimer>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QTabWidget>
@@ -134,11 +140,14 @@ bool editSkill(QWidget* parent,il::SkillRecord& s,const il::Database& db){
     auto* element=new QComboBox;element->addItem("(None)",0u);
     for(const auto& type:db.elements)element->addItem(str(type.name),static_cast<quint32>(type.id));
     element->setCurrentIndex(element->findData(static_cast<quint32>(s.elementId)));
-    form->addRow("Scope",scope);form->addRow("Effect",effect);form->addRow("Power",power);form->addRow("Element",element);
+    auto* animation=new QComboBox;animation->addItem("(None)",0u);
+    for(const auto& a:db.animations)animation->addItem(str(a.name),static_cast<quint32>(a.id));
+    animation->setCurrentIndex(animation->findData(static_cast<quint32>(s.animationId)));
+    form->addRow("Scope",scope);form->addRow("Effect",effect);form->addRow("Power",power);form->addRow("Element",element);form->addRow("Animation",animation);
     if(!acceptDialog(dialog,layout))return false;
     s.name=utf8(name->text().trimmed());s.description=utf8(description->toPlainText());s.icon=icon->value();
     s.mpCost=mp->value();s.tpCost=tp->value();s.power=power->value();s.scope=static_cast<il::SkillScope>(scope->currentIndex());
-    s.effect=static_cast<il::SkillEffect>(effect->currentIndex());s.elementId=element->currentData().toUInt();return true;
+    s.effect=static_cast<il::SkillEffect>(effect->currentIndex());s.elementId=element->currentData().toUInt();s.animationId=animation->currentData().toUInt();return true;
 }
 template<class Equipment>
 bool editEquipment(QWidget* parent,Equipment& item,const il::Database& db){
@@ -267,6 +276,42 @@ bool editState(QWidget* parent,il::StateRecord& state,const il::Database&){
     state.restriction=static_cast<il::StateRestriction>(restrict->currentIndex());state.minTurns=minimum->value();state.maxTurns=maximum->value();
     state.removeAtBattleEnd=remove->isChecked();for(int i=0;i<8;++i)state.rates[i]=rates[i]->value();return true;
 }
+bool editAnimation(QWidget* parent,il::AnimationRecord& a,const il::Database&){
+    auto next=a;QDialog dialog(parent);dialog.setWindowTitle("Animation");dialog.resize(520,530);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* name=new QLineEdit(str(a.name));name->setMaxLength(128);form->addRow("Name",name);
+    auto* import=new QPushButton("Import PNG sheet...");form->addRow(import);
+    auto* cols=number(1,16,a.columns);auto* rows=number(1,16,a.rows);auto* frames=number(1,256,a.frames);auto* fps=number(1,60,a.fps);
+    form->addRow("Columns",cols);form->addRow("Rows",rows);form->addRow("Frames",frames);form->addRow("FPS",fps);
+    auto* preview=new QLabel("Import a PNG");preview->setAlignment(Qt::AlignCenter);preview->setMinimumHeight(200);layout->addWidget(preview,1);
+    auto* status=new QLabel;layout->addWidget(status);
+    QImage image;if(!next.png.empty())image.loadFromData(reinterpret_cast<const uchar*>(next.png.data()),static_cast<int>(next.png.size()),"PNG");
+    int frame=0;
+    auto update=[&]{
+        next.columns=cols->value();next.rows=rows->value();next.frames=frames->value();next.fps=fps->value();
+        try{
+            const auto rect=il::animationFrame(next,frame%next.frames);
+            if(image.isNull())throw std::invalid_argument("PNG not decoded");
+            preview->setPixmap(QPixmap::fromImage(image.copy(rect.x,rect.y,rect.width,rect.height).scaled(280,200,Qt::KeepAspectRatio,Qt::FastTransformation)));
+            status->setText(QStringLiteral("%1 x %2 | %3 ms").arg(rect.width).arg(rect.height).arg(il::animationDurationMs(next)));
+            frame=(frame+1)%next.frames;
+        }catch(const std::exception& error){preview->setText("No valid preview");status->setText(QString::fromUtf8(error.what()));}
+    };
+    QObject::connect(import,&QPushButton::clicked,&dialog,[&]{
+        const auto path=QFileDialog::getOpenFileName(&dialog,"Import Animation",QString(),"PNG (*.png)");if(path.isEmpty())return;
+        QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>static_cast<qint64>(il::maxTilesetBytes)){QMessageBox::warning(&dialog,"Animation","Invalid PNG size");return;}
+        const auto bytes=file.readAll();std::string png(bytes.constData(),static_cast<std::size_t>(bytes.size()));
+        try{il::pngImageSize(png);}catch(const std::exception& error){QMessageBox::warning(&dialog,"Animation",QString::fromUtf8(error.what()));return;}
+        QImage decoded;if(!decoded.loadFromData(bytes,"PNG")){QMessageBox::warning(&dialog,"Animation","Cannot decode PNG");return;}
+        next.png=std::move(png);image=std::move(decoded);frame=0;update();
+    });
+    QTimer timer;timer.setInterval(1000/fps->value());QObject::connect(&timer,&QTimer::timeout,&dialog,update);
+    QObject::connect(fps,&QSpinBox::valueChanged,&dialog,[&](int value){timer.setInterval(1000/value);update();});
+    timer.start();update();
+    if(!acceptDialog(dialog,layout))return false;
+    next.name=utf8(name->text().trimmed());next.columns=cols->value();next.rows=rows->value();next.frames=frames->value();next.fps=fps->value();
+    a=std::move(next);return true;
+}
 template<class Record,class Edit>
 QWidget* makeTable(QDialog& dialog,il::Database& staged,std::vector<Record> il::Database::* member,Edit edit,bool& changed,const char* prefix){
     auto* tab=new QWidget;auto* layout=new QVBoxLayout(tab);
@@ -307,8 +352,8 @@ QWidget* makeTable(QDialog& dialog,il::Database& staged,std::vector<Record> il::
     rebuild(0);return tab;
 }
 }
-bool editDatabase(QWidget* parent,il::Database& database){
-    auto staged=database;bool changed=false;
+bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TilePropertiesEditor& editTiles){
+    auto staged=document.database;auto properties=document.properties;auto common=document.commonEvents;bool changed=false;
     QDialog dialog(parent);dialog.setWindowTitle("Database");dialog.resize(860,600);
     auto* layout=new QVBoxLayout(&dialog);auto* tabs=new QTabWidget;layout->addWidget(tabs,1);
     tabs->addTab(makeTable(dialog,staged,&il::Database::actors,editActor,changed,"Actor"),"Actors");
@@ -320,6 +365,19 @@ bool editDatabase(QWidget* parent,il::Database& database){
     tabs->addTab(makeTable(dialog,staged,&il::Database::enemies,editEnemy,changed,"Enemy"),"Enemies");
     tabs->addTab(makeTable(dialog,staged,&il::Database::troops,editTroop,changed,"Troop"),"Troops");
     tabs->addTab(makeTable(dialog,staged,&il::Database::states,editState,changed,"State"),"States");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::animations,editAnimation,changed,"Animation"),"Animations");
+    auto* tiles=new QWidget;auto* tileLayout=new QVBoxLayout(tiles);
+    tileLayout->addWidget(new QLabel("Project tileset: edit the current tile passage and terrain properties."));
+    auto* tileButton=new QPushButton("Edit Tileset Properties...");tileLayout->addWidget(tileButton);tileLayout->addStretch();
+    QObject::connect(tileButton,&QPushButton::clicked,&dialog,[&]{if(editTiles && editTiles(&dialog,properties))changed=true;});
+    tabs->addTab(tiles,"Tilesets");
+    auto* commonTab=new QWidget;auto* commonLayout=new QVBoxLayout(commonTab);
+    commonLayout->addWidget(new QLabel("Reusable event command lists."));
+    auto* commonButton=new QPushButton("Edit Common Events...");commonLayout->addWidget(commonButton);commonLayout->addStretch();
+    QObject::connect(commonButton,&QPushButton::clicked,&dialog,[&]{
+        if(editCommonEvents(&dialog,common,document.events,il::mapInfos(document)))changed=true;
+    });
+    tabs->addTab(commonTab,"Common Events");
     auto* system1=new QWidget;auto* form1=new QFormLayout(system1);
     auto* gold=number(0,il::maxReward,staged.system.startingGold);form1->addRow("Starting Gold",gold);
     tabs->addTab(system1,"System 1");
@@ -350,12 +408,13 @@ bool editDatabase(QWidget* parent,il::Database& database){
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
         auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();
         for(std::size_t i=0;i<entries.size();++i)next.system.terms[i]=utf8(entries[i]->text().trimmed());
-        try{il::validateDatabase(next);}
+        try{il::validateDatabase(next);auto candidate=document;candidate.database=next;candidate.commonEvents=common;candidate.properties=properties;
+            il::validateEvents(candidate.events,il::mapInfos(candidate),candidate.commonEvents);il::validateRpgReferences(candidate);}
         catch(const std::exception& error){QMessageBox::warning(&dialog,"Database",QString::fromUtf8(error.what()));return;}
         changed=changed || next.system.startingGold!=staged.system.startingGold || next.system.encountersEnabled!=staged.system.encountersEnabled ||
             next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.terms!=staged.system.terms;
         staged=std::move(next);dialog.accept();
     });
     if(dialog.exec()!=QDialog::Accepted || !changed)return false;
-    database=std::move(staged);return true;
+    document.database=std::move(staged);document.properties=std::move(properties);document.commonEvents=std::move(common);return true;
 }

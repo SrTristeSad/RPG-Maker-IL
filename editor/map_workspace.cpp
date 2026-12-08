@@ -535,7 +535,7 @@ void MapWorkspace::setMapTree(const std::vector<il::MapInfo>& maps,il::MapId sel
     }
     coordinates_->setText(mapName_.isEmpty()?QStringLiteral("No map"):mapName_);
 }
-bool MapWorkspace::editProperties(il::TileProperties& properties) {
+bool MapWorkspace::editProperties(il::TileProperties& properties,QWidget* parent) {
     canvas_->cancelStroke();
     std::vector<TileChoice> choices;
     for(int t=0;t<5;++t) {
@@ -548,7 +548,7 @@ bool MapWorkspace::editProperties(il::TileProperties& properties) {
             if(id) choices.push_back({id,item->icon(),QStringLiteral("%1 - Tile %2").arg(tabs_->tabText(t)).arg(id)});
         }
     }
-    return editTileProperties(this,choices,brush_.at(0,0),properties);
+    return editTileProperties(parent?parent:this,choices,brush_.at(0,0),properties);
 }
 void MapWorkspace::setEvents(const std::vector<il::MapEvent>& events,il::MapId map) {
     canvas_->events.clear();

@@ -182,6 +182,29 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
     require(SDL_RenderPresent(r));
 }
 // Diagnostic battle view. Full battle UI is a later stage.
+struct BattleAnimation {
+    const il::AnimationRecord* definition=nullptr;
+    TexturePtr texture{nullptr,SDL_DestroyTexture};
+    Uint64 start=0;
+    std::vector<SDL_FPoint> targets;
+    bool active(Uint64 now) const {return definition && now-start<static_cast<Uint64>(il::animationDurationMs(*definition));}
+    void clear(){definition=nullptr;texture.reset();targets.clear();}
+    void begin(SDL_Renderer* r,const il::AnimationRecord& a,Uint64 now,std::vector<SDL_FPoint> positions){
+        clear();if(positions.empty())return;
+        auto* io=SDL_IOFromConstMem(a.png.data(),a.png.size());if(!io)throw std::runtime_error(SDL_GetError());
+        texture.reset(IMG_LoadTexture_IO(r,io,true));if(!texture)throw std::runtime_error(SDL_GetError());
+        require(SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST));
+        require(SDL_SetTextureBlendMode(texture.get(),SDL_BLENDMODE_BLEND));
+        definition=&a;start=now;targets=std::move(positions);
+    }
+    void draw(SDL_Renderer* r,Uint64 now) const{
+        if(!active(now))return;
+        const int frame=static_cast<int>((now-start)*definition->fps/1000);
+        const auto rect=il::animationFrame(*definition,std::min(frame,definition->frames-1));
+        for(const auto& p:targets)texturePart(r,texture.get(),{rect.x,rect.y,rect.width,rect.height},
+            {p.x-rect.width/2.f,p.y-rect.height/2.f,static_cast<float>(rect.width),static_cast<float>(rect.height)});
+    }
+};
 enum class BattleMenu { Attack, Skill, Item };
 std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,const il::Party& party,std::size_t actor){
     std::vector<il::RecordId> ids;
@@ -189,7 +212,7 @@ std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,c
     if(menu==BattleMenu::Item)for(const auto& item:db.items)if(party.count(il::DropKind::Item,item.id)>0)ids.push_back(item.id);
     return ids;
 }
-void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& party,const il::Database& db,BattleMenu menu=BattleMenu::Attack,std::size_t selected=0){
+void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& party,const il::Database& db,BattleMenu menu=BattleMenu::Attack,std::size_t selected=0,const BattleAnimation* animation=nullptr,Uint64 now=0){
     require(SDL_SetRenderDrawColor(r,29,36,52,255));require(SDL_RenderClear(r));
     require(SDL_SetRenderDrawColor(r,245,245,245,255));
     require(SDL_RenderDebugText(r,24,18,("Battle / "+il::term(db,il::Term::Round)+" "+std::to_string(battle.round())+" | "+il::term(db,il::Term::Gold)+": "+std::to_string(party.gold)).c_str()));
@@ -230,6 +253,7 @@ void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& part
         require(SDL_RenderDebugText(r,24,viewH-45,mode.c_str()));
         require(SDL_RenderDebugText(r,24,viewH-27,("A/S/I: "+il::term(db,il::Term::Attack)+"/"+il::term(db,il::Term::Skill)+"/"+il::term(db,il::Term::Item)+" | Up/Down: Select | 1-8: Target | G: "+il::term(db,il::Term::Guard)).c_str()));
     }else require(SDL_RenderDebugText(r,24,viewH-30,"Enter: Return to map"));
+    if(animation)animation->draw(r,now);
     require(SDL_RenderPresent(r));
 }
 il::ProjectDocument sampleProject(){
@@ -358,6 +382,7 @@ int main(int argc,char** argv){
         std::optional<il::RecordId> pendingEncounter;
         std::optional<il::Battle> battle;
         bool eventBattle=false,randomBattle=false;
+        BattleAnimation battleAnimation;
         BattleMenu battleMenu=BattleMenu::Attack;std::size_t selection=0;
         std::uint32_t battleSeed=1;
         if(smoke){
@@ -407,6 +432,11 @@ int main(int argc,char** argv){
                 }
             }
             if(battle){
+                if(battleAnimation.active(now)){
+                    renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection,&battleAnimation,now);
+                    last=now;if(!smoke)SDL_Delay(16);continue;
+                }
+                battleAnimation.clear();
                 if(battle->result()!=il::BattleResult::Ongoing){
                     if(action){
                         const bool won=battle->result()==il::BattleResult::Victory;
@@ -429,11 +459,27 @@ int main(int argc,char** argv){
                     else if(choice>=0){
                         const auto target=static_cast<std::size_t>(choice);
                         if(battleMenu==BattleMenu::Attack)acted=battle->act(il::BattleAction::Attack,target);
-                        else if(!options.empty())acted=battle->act(battleMenu==BattleMenu::Skill?il::BattleAction::Skill:il::BattleAction::Item,target,options[selection]);
+                        else if(!options.empty()){
+                            const auto* skill=battleMenu==BattleMenu::Skill?il::findSkill(document.database,options[selection]):nullptr;
+                            const auto* animation=skill?il::findAnimation(document.database,skill->animationId):nullptr;
+                            std::vector<SDL_FPoint> positions;
+                            if(animation){
+                                auto enemyPosition=[&](std::size_t i){
+                                    const auto& m=battle->members()[i];positions.push_back({static_cast<float>(std::clamp(m.x,48,viewW-120)),static_cast<float>(std::clamp(m.y,72,viewH-220))-26.f});};
+                                auto allyPosition=[&](std::size_t i){positions.push_back({160.f+static_cast<float>(i)*160.f,viewH-205.f});};
+                                if(skill->scope==il::SkillScope::OneEnemy && target<battle->enemies().size())enemyPosition(target);
+                                else if(skill->scope==il::SkillScope::AllEnemies){for(std::size_t i=0;i<battle->enemies().size();++i)if(battle->enemies()[i].alive())enemyPosition(i);}
+                                else if(skill->scope==il::SkillScope::User)allyPosition(battle->actorTurn());
+                                else if(skill->scope==il::SkillScope::OneAlly && target<party.actors.size())allyPosition(target);
+                                else if(skill->scope==il::SkillScope::AllAllies){for(std::size_t i=0;i<party.actors.size();++i)if(party.actors[i].battler.alive())allyPosition(i);}
+                            }
+                            acted=battle->act(battleMenu==BattleMenu::Skill?il::BattleAction::Skill:il::BattleAction::Item,target,options[selection]);
+                            if(acted && animation)battleAnimation.begin(renderer.get(),*animation,now,std::move(positions));
+                        }
                     }else if(action)battle->advanceRestrictedRound();
                     if(acted){battleMenu=BattleMenu::Attack;selection=0;}
                 }
-                if(battle)renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection);
+                if(battle)renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection,&battleAnimation,now);
                 last=now;
                 if(!smoke)SDL_Delay(16);
                 continue;

@@ -52,5 +52,12 @@ int main(){
     invalid=db;invalid.weaponTypes.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.system.startingGold=-1;CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.system.terms[0]="";CHECK(rejects([&]{validateDatabase(invalid);}));
+    std::string png("\x89PNG\r\n\x1a\n",8);
+    png.append("\0\0\0\x0d" "IHDR",8);png.append("\0\0\0\x60\0\0\0\x30",8);png.resize(33,'\0');
+    db.animations.push_back({1,"Spark",png,2,1,2,10});db.skills[0].animationId=1;validateDatabase(db);
+    const auto frame=animationFrame(db.animations[0],1);CHECK(frame.x==48 && frame.width==48 && animationDurationMs(db.animations[0])==200);
+    invalid=db;invalid.animations.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.animations[0].columns=5;CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.animations[0].frames=3;CHECK(rejects([&]{validateDatabase(invalid);}));
     std::cout<<"Database tests passed\n";
 }

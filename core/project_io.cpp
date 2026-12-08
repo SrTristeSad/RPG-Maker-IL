@@ -221,7 +221,7 @@ std::string encodeProject(const ProjectDocument& d) {
         {"recoverHP",item.recoverHP},{"recoverMP",item.recoverMP}});
     Json skills=Json::array(),weapons=Json::array(),armors=Json::array();
     for(const auto& s:d.database.skills)skills.push_back(Json{{"id",s.id},{"name",s.name},{"description",s.description},{"icon",s.icon},
-        {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)},{"elementId",s.elementId}});
+        {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)},{"elementId",s.elementId},{"animationId",s.animationId}});
     for(const auto& w:d.database.weapons)weapons.push_back(Json{{"id",w.id},{"name",w.name},{"description",w.description},{"icon",w.icon},{"price",w.price},{"bonus",w.bonus},{"typeId",w.typeId}});
     for(const auto& a:d.database.armors)armors.push_back(Json{{"id",a.id},{"name",a.name},{"description",a.description},{"icon",a.icon},{"price",a.price},{"bonus",a.bonus},{"slot",static_cast<int>(a.slot)},{"typeId",a.typeId}});
     Json enemies=Json::array(),troops=Json::array(),states=Json::array();
@@ -246,6 +246,10 @@ std::string encodeProject(const ProjectDocument& d) {
     root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)},
         {"skills",std::move(skills)},{"weapons",std::move(weapons)},{"armors",std::move(armors)},
         {"enemies",std::move(enemies)},{"troops",std::move(troops)},{"states",std::move(states)}};
+    Json animations=Json::array();
+    for(const auto& a:d.database.animations)animations.push_back(Json{{"id",a.id},{"name",a.name},{"png",toHex(a.png)},
+        {"columns",a.columns},{"rows",a.rows},{"frames",a.frames},{"fps",a.fps}});
+    root["database"]["animations"]=std::move(animations);
     const auto encodeTypes=[](const std::vector<TypeRecord>& types){
         Json rows=Json::array();for(const auto& t:types)rows.push_back(Json{{"id",t.id},{"name",t.name}});return rows;
     };
@@ -463,7 +467,7 @@ ProjectDocument decodeProject(std::string_view text) {
         if(db.contains("skills"))for(const auto& row:readList("skills"))result.database.skills.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
             number(row,"mpCost",maxParameter),number(row,"tpCost",100),number(row,"power",maxParameter),
-            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3)),row.contains("elementId")?id(row,"elementId"):0u});
+            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3)),row.contains("elementId")?id(row,"elementId"):0u,row.contains("animationId")?id(row,"animationId"):0u});
         if(db.contains("weapons"))for(const auto& row:readList("weapons"))result.database.weapons.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row),row.contains("typeId")?id(row,"typeId"):0u});
         if(db.contains("armors"))for(const auto& row:readList("armors"))result.database.armors.push_back({
@@ -496,6 +500,9 @@ ProjectDocument decodeProject(std::string_view text) {
             id(row,"id"),row.at("name").get<std::string>(),number(row,"icon",65535),number(row,"priority",100),
             static_cast<StateRestriction>(number(row,"restriction",1)),number(row,"minTurns",999),number(row,"maxTurns",999),
             row.at("removeAtBattleEnd").get<bool>(),params(row,"rates")});
+        if(db.contains("animations"))for(const auto& row:readList("animations"))result.database.animations.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),fromHex(row.at("png").get_ref<const std::string&>()),
+            number(row,"columns",16),number(row,"rows",16),number(row,"frames",256),number(row,"fps",60)});
         if(db.contains("types")){
             const auto& types=db.at("types");
             const auto readTypes=[&](const char* key,std::vector<TypeRecord>& result){

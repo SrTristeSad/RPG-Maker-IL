@@ -28,7 +28,7 @@ public:
     void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);
     void notifyChange();
     void setEvents(const std::vector<il::MapEvent>& events,il::MapId map);
-    bool editProperties(il::TileProperties& properties);
+    bool editProperties(il::TileProperties& properties,QWidget* parent=nullptr);
     using SheetImages = std::array<QImage,9>;
     static SheetImages decodeSheets(const il::TilesetSheets& sheets);
     void setSheets(SheetImages images);

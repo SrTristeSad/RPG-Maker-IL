@@ -88,10 +88,12 @@ int main() {
     doc.database.skills[0].elementId=1;doc.database.weapons[0].typeId=1;doc.database.armors[0].typeId=1;
     doc.database.system.startingGold=75;doc.database.system.encountersEnabled=false;doc.database.system.showEnemyHP=false;
     doc.database.system.terms[static_cast<std::size_t>(il::Term::Gold)]="Coins";
+    doc.database.animations.push_back({1,"Spark",header,2,1,2,10});doc.database.skills[0].animationId=1;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.animations.size()==1 && decoded.database.animations[0].png==header && decoded.database.skills[0].animationId==1);
     CHECK(decoded.database.system.startingGold==75 && !decoded.database.system.encountersEnabled && !decoded.database.system.showEnemyHP);
     CHECK(il::term(decoded.database,il::Term::Gold)=="Coins" && decoded.database.elements[0].name=="Fire");
     CHECK(decoded.database.skills[0].elementId==1 && decoded.database.weapons[0].typeId==1 && decoded.database.armors[0].typeId==1);

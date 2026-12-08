@@ -1,4 +1,5 @@
 #include "database.hpp"
+#include "tileset.hpp"
 #include <algorithm>
 #include <set>
 #include <stdexcept>
@@ -27,7 +28,27 @@ const EnemyRecord* findEnemy(const Database& db,RecordId id) noexcept{return fin
 const TroopRecord* findTroop(const Database& db,RecordId id) noexcept{return find(db.troops,id);}
 const StateRecord* findState(const Database& db,RecordId id) noexcept{return find(db.states,id);}
 const std::string& term(const Database& db,Term key){return db.system.terms.at(static_cast<std::size_t>(key));}
+const AnimationRecord* findAnimation(const Database& db,RecordId id) noexcept{return find(db.animations,id);}
+AnimationFrame animationFrame(const AnimationRecord& a,int frame){
+    if(a.columns<1 || a.columns>16 || a.rows<1 || a.rows>16 || a.frames<1 || a.frames>a.columns*a.rows ||
+       a.fps<1 || a.fps>60 || frame<0 || frame>=a.frames)throw std::invalid_argument("Invalid animation grid or frame");
+    const auto size=pngImageSize(a.png);
+    if(size.width%a.columns || size.height%a.rows)throw std::invalid_argument("PNG dimensions must divide into animation grid");
+    const int w=size.width/a.columns,h=size.height/a.rows;
+    return {frame%a.columns*w,frame/a.columns*h,w,h};
+}
+int animationDurationMs(const AnimationRecord& a){
+    animationFrame(a,0);return (a.frames*1000+a.fps-1)/a.fps;
+}
 void validateDatabase(const Database& db){
+    validateRecords(db.animations);
+    std::size_t bytes=0;
+    for(const auto& a:db.animations){
+        animationFrame(a,0);
+        if(a.png.size()>maxAnimationBytes-bytes)throw std::invalid_argument("Animation PNG budget exceeded");
+        bytes+=a.png.size();
+    }
+    for(const auto& s:db.skills)if(s.animationId && !findAnimation(db,s.animationId))throw std::invalid_argument("Missing skill animation");
     validateRecords(db.elements);validateRecords(db.weaponTypes);validateRecords(db.armorTypes);
     if(!bounded(db.system.startingGold,maxReward))throw std::invalid_argument("Invalid starting gold");
     for(const auto& text:db.system.terms)

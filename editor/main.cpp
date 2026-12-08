@@ -115,12 +115,9 @@ public:
         database_->setShortcut(QKeySequence(Qt::Key_F9));
         connect(database_,&QAction::triggered,this,[this]{
             if(!document_)return;
-            auto next=document_->database;
-            if(editDatabase(this,next)){
-                auto old=std::move(document_->database);document_->database=std::move(next);
-                try{il::validateRpgReferences(*document_);dirty_=true;refresh();}
-                catch(const std::exception& e){document_->database=std::move(old);QMessageBox::warning(this,"Database",QString::fromUtf8(e.what()));}
-            }
+            if(editDatabase(this,*document_,[this](QWidget* parent,il::TileProperties& properties){
+                return workspace_->editProperties(properties,parent);
+            })){dirty_=true;refresh();}
         });
         import_=resource->addAction("Import Tileset PNG...");
         connect(import_,&QAction::triggered,this,[this]{ importTileset(); });

@@ -44,6 +44,7 @@ struct SkillRecord {
     SkillScope scope=SkillScope::OneEnemy;
     SkillEffect effect=SkillEffect::PhysicalDamage;
     RecordId elementId=0;
+    RecordId animationId=0;
 };
 struct WeaponRecord {
     RecordId id=0;
@@ -107,6 +108,16 @@ struct SystemSettings {
         "Lv","HP","MP","TP","Attack","Guard","Skill","Item","Gold","Round","(none)"};
 };
 struct TypeRecord {RecordId id=0;std::string name;};
+struct AnimationRecord {
+    RecordId id=0;
+    std::string name;
+    std::string png;
+    int columns=1,rows=1,frames=1,fps=12;
+};
+struct AnimationFrame {int x,y,width,height;};
+constexpr std::size_t maxAnimationBytes=4*1024*1024;
+AnimationFrame animationFrame(const AnimationRecord&,int frame);
+int animationDurationMs(const AnimationRecord&);
 struct Database {
     std::vector<ActorRecord> actors;
     std::vector<ClassRecord> classes;
@@ -117,6 +128,7 @@ struct Database {
     std::vector<EnemyRecord> enemies;
     std::vector<TroopRecord> troops;
     std::vector<StateRecord> states;
+    std::vector<AnimationRecord> animations;
     SystemSettings system;
     std::vector<TypeRecord> elements,weaponTypes,armorTypes;
 
@@ -131,6 +143,7 @@ const WeaponRecord* findWeapon(const Database&,RecordId) noexcept;
 const ArmorRecord* findArmor(const Database&,RecordId) noexcept;
 const EnemyRecord* findEnemy(const Database&,RecordId) noexcept;
 const TroopRecord* findTroop(const Database&,RecordId) noexcept;
+const AnimationRecord* findAnimation(const Database&,RecordId) noexcept;
 const StateRecord* findState(const Database&,RecordId) noexcept;
 BattleRewards troopRewards(const Database&,const TroopRecord&);
 Parameters stateParameters(const Parameters&,const StateRecord&);
