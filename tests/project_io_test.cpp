@@ -68,12 +68,15 @@ int main() {
     page.commands.push_back({il::CommandKind::Wait,"",{},1,100});
     page.commands.push_back({il::CommandKind::Choice,"Yes\nNo",{},1});
     doc.events[0].pages.push_back(page);
+    doc.commonEvents.push_back({1,"Shared",{{il::CommandKind::AddVariable,"",{},3,2}}});
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::CallCommon,"",{},1});
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.commonEvents.size()==1 && decoded.commonEvents[0].name=="Shared" && decoded.commonEvents[0].commands[0].value==2);
     CHECK(decoded.events[0].pages[0].route=="RDLU" && decoded.events[0].pages[0].routeInterval==400 && !decoded.events[0].pages[0].repeatRoute && decoded.events[0].pages[0].skipBlocked);
-    CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands.back().kind==il::CommandKind::Choice && decoded.events[0].pages[0].commands[2].value==-5);
+    CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands.back().kind==il::CommandKind::CallCommon && decoded.events[0].pages[0].commands[2].value==-5);
     CHECK(decoded.events.size()==1 && decoded.events[0].message=="Hello" && decoded.events[0].transfer && decoded.events[0].transfer->map==1);
     CHECK(decoded.playerStart && decoded.playerStart->map==2 && decoded.playerStart->cell.x==2 && decoded.playerStart->cell.y==3);
     CHECK(decoded.characterPng==doc.characterPng);

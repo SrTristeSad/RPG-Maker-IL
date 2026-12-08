@@ -24,6 +24,7 @@ struct ProjectDocument {
     std::optional<PlayerStart> playerStart{};
     std::string characterPng{};
     std::vector<MapEvent> events{};
+    CommonEvents commonEvents{};
 };
 std::vector<MapInfo> mapInfos(const ProjectDocument& document);
 std::string encodeProject(const ProjectDocument& document);

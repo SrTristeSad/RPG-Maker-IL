@@ -51,7 +51,7 @@ void validateDocument(const ProjectDocument& d) {
     validateSheets(d.sheets);
     const auto infos=mapInfos(d);
     validateMapCatalog(infos,d.nextMapId);
-    validateEvents(d.events,infos);
+    validateEvents(d.events,infos,d.commonEvents);
     if(d.playerStart) {
         const auto& start=*d.playerStart;
         bool valid=false;
@@ -194,6 +194,17 @@ std::string encodeProject(const ProjectDocument& d) {
         events.push_back(std::move(record));
     }
     root["events"]=std::move(events);
+    Json common=Json::array();
+    for(const auto& e:d.commonEvents){
+        Json commands=Json::array();
+        for(const auto& command:e.commands){
+            Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
+            if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
+            commands.push_back(std::move(item));
+        }
+        common.push_back(Json{{"id",e.id},{"name",e.name},{"commands",std::move(commands)}});
+    }
+    root["commonEvents"]=std::move(common);
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -275,6 +286,37 @@ ProjectDocument decodeProject(std::string_view text) {
             {static_cast<int>(integer(start.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(start.at(2),MapGrid::maxDimension-1))}};
     }
     if(root.contains("characterPng")) result.characterPng=fromHex(root.at("characterPng").get_ref<const std::string&>());
+            const auto signedNumber=[](const Json& v){
+                if(!v.is_number_integer())throw std::invalid_argument("Expected game integer");
+                if(v.is_number_unsigned() && v.get<std::uint64_t>()>maxGameNumber)throw std::invalid_argument("Game integer out of range");
+                const auto n=v.get<std::int64_t>();
+                if(n < -maxGameNumber || n>maxGameNumber)throw std::invalid_argument("Game integer out of range");
+                return static_cast<int>(n);
+            };
+    const auto readCommands=[&](const Json& commands){
+        if(!commands.is_array() || commands.size()>maxEventCommands)throw std::invalid_argument("Invalid event commands");
+        std::vector<EventCommand> result;
+        for(const auto& c:commands){
+            EventCommand command;
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),13));
+            command.text=c.at("text").get<std::string>();
+            command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
+            if(c.contains("target")){
+                const auto& tr=c.at("target");
+                if(!tr.is_array()||tr.size()!=3)throw std::invalid_argument("Invalid command target");
+                command.target=PlayerStart{static_cast<MapId>(integer(tr.at(0),maxMapId)),
+                    {static_cast<int>(integer(tr.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(tr.at(2),MapGrid::maxDimension-1))}};
+            }
+            result.push_back(std::move(command));
+        }
+        return result;
+    };
+    if(root.contains("commonEvents")){
+        const auto& records=root.at("commonEvents");
+        if(!records.is_array() || records.size()>maxCommonEvents)throw std::invalid_argument("Invalid common events list");
+        for(const auto& record:records)result.commonEvents.push_back({
+            static_cast<int>(integer(record.at("id"),maxGameValues)),record.at("name").get<std::string>(),readCommands(record.at("commands"))});
+    }
     if(root.contains("events")){
         const auto& records=root.at("events");
         if(!records.is_array() || records.size()>maxEvents)throw std::invalid_argument("Invalid events list");
@@ -292,13 +334,6 @@ ProjectDocument decodeProject(std::string_view text) {
                 event.transfer=PlayerStart{static_cast<MapId>(integer(tr.at(0),maxMapId)),
                     {static_cast<int>(integer(tr.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(tr.at(2),MapGrid::maxDimension-1))}};
             }
-            const auto signedNumber=[](const Json& v){
-                if(!v.is_number_integer())throw std::invalid_argument("Expected game integer");
-                if(v.is_number_unsigned() && v.get<std::uint64_t>()>maxGameNumber)throw std::invalid_argument("Game integer out of range");
-                const auto n=v.get<std::int64_t>();
-                if(n < -maxGameNumber || n>maxGameNumber)throw std::invalid_argument("Game integer out of range");
-                return static_cast<int>(n);
-            };
             if(record.contains("pages")){
                 const auto& pages=record.at("pages");
                 if(!pages.is_array() || pages.empty() || pages.size()>maxEventPages)throw std::invalid_argument("Invalid event pages");
@@ -313,21 +348,7 @@ ProjectDocument decodeProject(std::string_view text) {
                     if(p.contains("routeInterval"))page.routeInterval=static_cast<int>(integer(p.at("routeInterval"),60000));
                     if(p.contains("repeatRoute"))page.repeatRoute=p.at("repeatRoute").get<bool>();
                     if(p.contains("skipBlocked"))page.skipBlocked=p.at("skipBlocked").get<bool>();
-                    const auto& commands=p.at("commands");
-                    if(!commands.is_array() || commands.size()>maxEventCommands)throw std::invalid_argument("Invalid event commands");
-                    for(const auto& c:commands){
-                        EventCommand command;
-                        command.kind=static_cast<CommandKind>(integer(c.at("kind"),12));
-                        command.text=c.at("text").get<std::string>();
-                        command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
-                        if(c.contains("target")){
-                            const auto& tr=c.at("target");
-                            if(!tr.is_array()||tr.size()!=3)throw std::invalid_argument("Invalid command target");
-                            command.target=PlayerStart{static_cast<MapId>(integer(tr.at(0),maxMapId)),
-                                {static_cast<int>(integer(tr.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(tr.at(2),MapGrid::maxDimension-1))}};
-                        }
-                        page.commands.push_back(std::move(command));
-                    }
+                    page.commands=readCommands(p.at("commands"));
                     event.pages.push_back(std::move(page));
                 }
             }

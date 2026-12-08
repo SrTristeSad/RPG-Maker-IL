@@ -120,7 +120,11 @@ public:
         auto* events=menuBar()->addMenu("&Events");
         events_=events->addAction("Map Events...");
         connect(events_,&QAction::triggered,this,[this]{
-            if(document_ && editMapEvents(this,document_->events,il::mapInfos(*document_),selectedMap_)){dirty_=true;refresh();}
+            if(document_ && editMapEvents(this,document_->events,il::mapInfos(*document_),selectedMap_,document_->commonEvents)){dirty_=true;refresh();}
+        });
+        commonEvents_=events->addAction("Common Events...");
+        connect(commonEvents_,&QAction::triggered,this,[this]{
+            if(document_ && editCommonEvents(this,document_->commonEvents,document_->events,il::mapInfos(*document_))){dirty_=true;refresh();}
         });
         auto* game = menuBar()->addMenu("&Game");
         startPosition_=game->addAction("Set Player Start...");
@@ -232,7 +236,7 @@ private:
     std::map<il::MapId,il::MapEdit> histories_;
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
-    QAction *events_=nullptr;
+    QAction *events_=nullptr,*commonEvents_=nullptr;
     QAction *startPosition_=nullptr,*character_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
@@ -246,6 +250,7 @@ private:
         import_->setEnabled(open);
         properties_->setEnabled(open);
         events_->setEnabled(open);
+        commonEvents_->setEnabled(open);
         workspace_->setEvents(open?document_->events:std::vector<il::MapEvent>{},selectedMap_);
         startPosition_->setEnabled(open);
         character_->setEnabled(open);
@@ -386,7 +391,7 @@ private:
         auto infos=il::mapInfos(*document_);
         for(auto& info:infos) if(info.id==selectedMap_) {info.name=name;info.parent=parent;info.width=width;info.height=height;}
         il::validateMapCatalog(infos,document_->nextMapId);
-        il::validateEvents(document_->events,infos);
+        il::validateEvents(document_->events,infos,document_->commonEvents);
         if(document_->playerStart && document_->playerStart->map==selectedMap_ &&
            (document_->playerStart->cell.x>=width || document_->playerStart->cell.y>=height))
             throw std::invalid_argument("Move the player start before cropping this map");
@@ -408,6 +413,9 @@ private:
         if(document_->playerStart && document_->playerStart->map==selectedMap_) {
             QMessageBox::warning(this,"Delete map","Move the player start to another map first.");return;
         }
+        if(il::commonReferencesMap(document_->commonEvents,selectedMap_)){
+            QMessageBox::warning(this,"Delete map","Remove incoming common event transfers first.");return;
+        }
         for(const auto& event:document_->events)if(il::eventReferencesMap(event,selectedMap_)){
             QMessageBox::warning(this,"Delete map","Remove events and incoming transfers first.");return;
         }
@@ -421,6 +429,7 @@ private:
     void removeLeafMap(il::MapId id) {
         if(!document_ || id==il::initialMapId) throw std::invalid_argument("Cannot remove initial map");
         if(document_->playerStart && document_->playerStart->map==id) throw std::invalid_argument("Map contains player start");
+        if(il::commonReferencesMap(document_->commonEvents,id))throw std::invalid_argument("Map referenced by common events");
         for(const auto& e:document_->events)if(il::eventReferencesMap(e,id))throw std::invalid_argument("Map is referenced by events");
         for(const auto& map:document_->maps) if(map.parent==id) throw std::invalid_argument("Map has children");
         const auto it=std::find_if(document_->maps.begin(),document_->maps.end(),[&](const auto& map){return map.id==id;});

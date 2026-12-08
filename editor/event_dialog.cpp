@@ -29,6 +29,7 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::IfSwitch:return QStringLiteral("IF Switch %1 = %2").arg(c.index).arg(c.value?"ON":"OFF");
         case il::CommandKind::IfVariable:return QStringLiteral("IF Variable %1 >= %2").arg(c.index).arg(c.value);
         case il::CommandKind::IfVariableEqual:return QStringLiteral("IF Variable %1 = %2").arg(c.index).arg(c.value);
+        case il::CommandKind::CallCommon:return QStringLiteral("Call Common Event %1").arg(c.index);
         case il::CommandKind::Else:return "ELSE";
         case il::CommandKind::End:return "END";
         case il::CommandKind::Wait:return QStringLiteral("Wait %1 ms").arg(c.value);
@@ -39,7 +40,7 @@ QString commandLabel(const il::EventCommand& c){
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable ="});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -48,7 +49,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     auto update=[&]{
         const int k=kind->currentIndex();text->setEnabled(k==0 || k==11);
         text->setPlaceholderText(k==11?"2-4 options, one per line":"Message");target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
-        index->setEnabled((k>=2 && k<=7)||k==11||k==12);
+        index->setEnabled((k>=2 && k<=7)||k==11||k==12||k==13);
         value->setEnabled((k>=2 && k<=7)||k==10||k==12);
         index->setRange(1,k==5?4:il::maxGameValues);
         const bool boolean=k==2||k==5||k==6;
@@ -153,7 +154,7 @@ bool configure(QWidget* parent,il::MapEvent& event,const std::vector<il::MapInfo
     return true;
 }
 }
-bool editMapEvents(QWidget* parent,std::vector<il::MapEvent>& events,const std::vector<il::MapInfo>& maps,il::MapId selectedMap){
+bool editMapEvents(QWidget* parent,std::vector<il::MapEvent>& events,const std::vector<il::MapInfo>& maps,il::MapId selectedMap,const il::CommonEvents& common){
     auto staged=events;bool changed=false;
     QDialog dialog(parent);dialog.setWindowTitle("Map Events");dialog.resize(540,400);
     auto* layout=new QVBoxLayout(&dialog);auto* list=new QListWidget;layout->addWidget(list);
@@ -164,7 +165,7 @@ bool editMapEvents(QWidget* parent,std::vector<il::MapEvent>& events,const std::
         auto* item=new QListWidgetItem(QStringLiteral("%1 (%2, %3)").arg(str(e.name)).arg(e.cell.x).arg(e.cell.y),list);
         item->setData(Qt::UserRole,static_cast<quint32>(e.id));}};
     auto selected=[&]()->il::EventId{return list->currentItem()?list->currentItem()->data(Qt::UserRole).toUInt():0;};
-    auto commit=[&](std::vector<il::MapEvent> next){try{il::validateEvents(next,maps);staged=std::move(next);changed=true;rebuild();}
+    auto commit=[&](std::vector<il::MapEvent> next){try{il::validateEvents(next,maps,common);staged=std::move(next);changed=true;rebuild();}
         catch(const std::exception& e){QMessageBox::warning(&dialog,"Event",QString::fromUtf8(e.what()));}};
     QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
         il::EventId id=0;for(const auto& e:staged)id=std::max(id,e.id);
@@ -183,4 +184,55 @@ bool editMapEvents(QWidget* parent,std::vector<il::MapEvent>& events,const std::
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     rebuild();if(dialog.exec()!=QDialog::Accepted || !changed)return false;
     events=std::move(staged);return true;
+}
+
+bool editCommonEvents(QWidget* parent,il::CommonEvents& common,const std::vector<il::MapEvent>& events,const std::vector<il::MapInfo>& maps){
+    auto staged=common;bool changed=false;
+    QDialog dialog(parent);dialog.setWindowTitle("Common Events");dialog.resize(620,450);
+    auto* layout=new QVBoxLayout(&dialog);auto* list=new QListWidget;layout->addWidget(list,1);
+    auto* row=new QHBoxLayout;layout->addLayout(row);
+    auto* add=new QPushButton("New");auto* edit=new QPushButton("Edit");auto* remove=new QPushButton("Delete");
+    for(auto* button:{add,edit,remove})row->addWidget(button);
+    auto rebuild=[&]{list->clear();for(const auto& event:staged)list->addItem(QStringLiteral("%1: %2 (%3 commands)").arg(event.id).arg(str(event.name)).arg(static_cast<int>(event.commands.size())));};
+    auto configure=[&](il::CommonEvent& event){
+        QDialog form(&dialog);form.setWindowTitle("Common Event");
+        auto* box=new QVBoxLayout(&form);auto* name=new QLineEdit(str(event.name));name->setMaxLength(128);
+        box->addWidget(new QLabel(QStringLiteral("Common Event %1").arg(event.id)));box->addWidget(name);
+        auto* cmds=new QListWidget;box->addWidget(cmds);
+        auto* controls=new QHBoxLayout;box->addLayout(controls);
+        auto* insert=new QPushButton("Add");auto* change=new QPushButton("Edit");auto* del=new QPushButton("Delete");
+        auto* up=new QPushButton("Up");auto* down=new QPushButton("Down");
+        for(auto* button:{insert,change,del,up,down})controls->addWidget(button);
+        auto commands=event.commands;
+        auto refresh=[&](int i){cmds->clear();for(const auto& c:commands)cmds->addItem(commandLabel(c));if(i>=0 && i<cmds->count())cmds->setCurrentRow(i);};
+        QObject::connect(insert,&QPushButton::clicked,&form,[&]{if(commands.size()>=il::maxEventCommands)return;il::EventCommand c;if(editCommand(&form,c,maps)){commands.push_back(std::move(c));refresh(static_cast<int>(commands.size()-1));}});
+        QObject::connect(change,&QPushButton::clicked,&form,[&]{int i=cmds->currentRow();if(i>=0 && editCommand(&form,commands[i],maps))refresh(i);});
+        QObject::connect(del,&QPushButton::clicked,&form,[&]{int i=cmds->currentRow();if(i>=0){commands.erase(commands.begin()+i);refresh(i);}});
+        auto move=[&](int delta){int i=cmds->currentRow(),j=i+delta;if(i>=0 && j>=0 && j<cmds->count()){std::swap(commands[i],commands[j]);refresh(j);}};
+        QObject::connect(up,&QPushButton::clicked,&form,[&]{move(-1);});
+        QObject::connect(down,&QPushButton::clicked,&form,[&]{move(1);});
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);box->addWidget(buttons);
+        QObject::connect(buttons,&QDialogButtonBox::accepted,&form,&QDialog::accept);
+        QObject::connect(buttons,&QDialogButtonBox::rejected,&form,&QDialog::reject);
+        refresh(0);if(form.exec()!=QDialog::Accepted)return false;
+        event.name=name->text().trimmed().toUtf8().toStdString();event.commands=std::move(commands);return true;
+    };
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
+        if(staged.size()>=il::maxCommonEvents)return;
+        int id=1;while(id<=il::maxGameValues && std::any_of(staged.begin(),staged.end(),[&](const auto& e){return e.id==id;}))++id;
+        if(id>il::maxGameValues)return;
+        il::CommonEvent event{id,"Common "+std::to_string(id)};
+        if(configure(event)){staged.push_back(std::move(event));changed=true;rebuild();}
+    });
+    QObject::connect(edit,&QPushButton::clicked,&dialog,[&]{int i=list->currentRow();if(i>=0 && configure(staged[i])){changed=true;rebuild();}});
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{int i=list->currentRow();if(i>=0 && QMessageBox::question(&dialog,"Delete","Delete common event?",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+        staged.erase(staged.begin()+i);changed=true;rebuild();}});
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        try{il::validateEvents(events,maps,staged);dialog.accept();}
+        catch(const std::exception& error){QMessageBox::warning(&dialog,"Common Events",QString::fromUtf8(error.what()));}
+    });
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    rebuild();if(dialog.exec()!=QDialog::Accepted || !changed)return false;
+    common=std::move(staged);return true;
 }

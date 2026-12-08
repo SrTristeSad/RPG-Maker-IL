@@ -236,8 +236,8 @@ int main(int argc,char** argv){
             if(!passable)throw std::runtime_error("Configured player start is blocked");
             player.emplace(cell);
         } else if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
-        il::EventSequence sequence;
-        il::ParallelEvents parallel(sequence.state);
+        il::EventSequence sequence(nullptr,&document.commonEvents);
+        il::ParallelEvents parallel(sequence.state,&document.commonEvents);
         il::NpcRoutes routes;
         if(smoke){
             if(!player || !player->step(*map,document.properties,il::Direction::Right))return 5;

@@ -4,6 +4,7 @@
 #include <set>
 #include <tuple>
 #include <stdexcept>
+#include <functional>
 namespace il {
 namespace {
 bool validIndex(int index){return index>=1 && index<=maxGameValues;}
@@ -34,7 +35,35 @@ bool validRoute(const EventPage& p) noexcept {
     return p.route.size()<=128 && p.routeInterval>=160 && p.routeInterval<=60000 &&
         std::all_of(p.route.begin(),p.route.end(),[](char c){return c=='D'||c=='L'||c=='R'||c=='U';});
 }
-void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps) {
+namespace {
+const CommonEvent* findCommon(const CommonEvents& common,int id){
+    for(const auto& e:common)if(e.id==id)return &e;
+    return nullptr;
+}
+// Expansion preserves balanced command blocks and the caller's event context.
+void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& common,
+                    std::vector<EventCommand>& output,std::vector<int>& stack,bool parallel){
+    for(const auto& command:source){
+        if(command.kind==CommandKind::CallCommon){
+            const auto* target=findCommon(common,command.index);
+            if(!target)throw std::invalid_argument("Unknown common event");
+            if(stack.size()>=16 || std::find(stack.begin(),stack.end(),target->id)!=stack.end())
+                throw std::invalid_argument("Recursive or excessively nested common event");
+            stack.push_back(target->id);expandCommands(target->commands,common,output,stack,parallel);stack.pop_back();
+        }else{
+            if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer))
+                throw std::invalid_argument("Parallel common calls cannot show text, choices or transfer");
+            if(output.size()>=maxExpandedCommands)throw std::invalid_argument("Expanded event command limit exceeded");
+            output.push_back(command);
+        }
+    }
+}
+std::vector<EventCommand> expanded(const std::vector<EventCommand>& source,const CommonEvents& common,bool parallel=false){
+    std::vector<EventCommand> output;std::vector<int> stack;
+    expandCommands(source,common,output,stack,parallel);return output;
+}
+}
+void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps,const CommonEvents& common) {
     if(events.size()>maxEvents) throw std::invalid_argument("Too many events");
     std::map<MapId,MapInfo> index;
     for(const auto& map:maps) index.emplace(map.id,map);
@@ -42,13 +71,26 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
         const auto it=index.find(id);
         return it!=index.end() && c.x>=0 && c.y>=0 && c.x<it->second.width && c.y<it->second.height;
     };
+    if(common.size()>maxCommonEvents)throw std::invalid_argument("Too many common events");
+    std::set<int> commonIds;
+    for(const auto& e:common)if(e.id<1 || e.id>maxGameValues || !commonIds.insert(e.id).second ||
+        e.name.empty() || e.name.size()>256 || e.commands.size()>maxEventCommands)
+        throw std::invalid_argument("Invalid common event");
+    // Validate each common list using the same command validator as a page.
+    std::vector<MapEvent> definitions=events;
+    for(const auto& e:common){
+        EventPage page;page.commands=e.commands;
+        MapEvent definition{};definition.pages.push_back(std::move(page));
+        definitions.push_back(std::move(definition));
+    }
     std::set<EventId> ids;
     std::set<std::tuple<MapId,int,int>> locations;
     std::size_t totalCommands=0;
-    for(const auto& e:events){
-        if(!e.id || !ids.insert(e.id).second || !validCell(e.map,e.cell) ||
+    for(std::size_t n=0;n<definitions.size();++n){
+        const auto& e=definitions[n];
+        if(n<events.size() && (!e.id || !ids.insert(e.id).second || !validCell(e.map,e.cell) ||
            !locations.emplace(e.map,e.cell.x,e.cell.y).second || e.name.empty() || e.name.size()>256 ||
-           e.message.size()>1024 || !validTrigger(e.trigger) || e.pages.size()>maxEventPages)
+           e.message.size()>1024 || !validTrigger(e.trigger) || e.pages.size()>maxEventPages))
             throw std::invalid_argument("Invalid event ID, location or content");
         if(e.pages.empty() && e.trigger==EventTrigger::Parallel && (!e.message.empty() || e.transfer))
             throw std::invalid_argument("Parallel events cannot show text or transfer");
@@ -80,11 +122,13 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::CallCommon:if(!findCommon(common,command.index))throw std::invalid_argument("Unknown common event");break;
                     default:throw std::invalid_argument("Invalid event command");
                 }
                 if(isIf(command.kind))branches.push_back(false);
             }
             if(!branches.empty())throw std::invalid_argument("Missing END for IF");
+            expanded(page.commands,common,page.trigger==EventTrigger::Parallel);
         }
     }
 }
@@ -118,6 +162,10 @@ bool eventReferencesMap(const MapEvent& e,MapId map) noexcept {
     for(const auto& p:e.pages)for(const auto& c:p.commands)if(c.target && c.target->map==map)return true;
     return false;
 }
+bool commonReferencesMap(const CommonEvents& common,MapId map) noexcept {
+    for(const auto& e:common)for(const auto& c:e.commands)if(c.target && c.target->map==map)return true;
+    return false;
+}
 Cell adjacentCell(Cell c,Direction d) noexcept {
     switch(d){
         case Direction::Down:++c.y;break;case Direction::Left:--c.x;break;
@@ -143,6 +191,7 @@ void EventSequence::begin(const MapEvent& event) {
     if(event.pages.empty())commands_=legacyPage(event).commands;
     else if(const auto* page=activePage(event,gameState()))commands_=page->commands;
     else return;
+    commands_=expanded(commands_,common_?*common_:CommonEvents{});
     event_=event.id;cursor_=0;advance();
 }
 void EventSequence::skipBranch(bool allowElse){
@@ -183,6 +232,7 @@ void EventSequence::advance(){
             case CommandKind::End:break;
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
+            case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
         }
     }
 }

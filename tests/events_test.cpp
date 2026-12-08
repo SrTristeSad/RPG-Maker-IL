@@ -65,5 +65,20 @@ int main(){
     no.dismissMessage();CHECK(no.waitMs==100);
     auto invalid=events;invalid.back().pages[0].commands.pop_back();invalid.back().pages[0].commands.push_back({CommandKind::Else});
     rejected=false;try{validateEvents(invalid,maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    CommonEvents common{{1,"Reward",{{CommandKind::AddVariable,"",{},1,10},{CommandKind::SelfSwitch,"",{},2,1}}},
+        {2,"Nested",{{CommandKind::CallCommon,"",{},1},{CommandKind::Text,"Reward received"}}}};
+    MapEvent caller{7,1,{3,0},"Caller"};
+    EventPage call;call.commands={{CommandKind::CallCommon,"",{},2},{CommandKind::AddVariable,"",{},1,1}};
+    caller.pages={call};
+    validateEvents({caller},maps,common);
+    EventSequence calls(nullptr,&common);calls.begin(caller);
+    CHECK(calls.message=="Reward received" && calls.state.variables[1]==10 && calls.state.selfSwitch(7,2));
+    calls.dismissMessage();CHECK(calls.state.variables[1]==11 && !calls.active());
+    auto cycle=common;cycle[0].commands.push_back({CommandKind::CallCommon,"",{},2});
+    rejected=false;try{validateEvents({caller},maps,cycle);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    caller.pages[0].trigger=EventTrigger::Parallel;
+    rejected=false;try{validateEvents({caller},maps,common);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    common.pop_back();
+    rejected=false;try{validateEvents({caller},maps,common);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }

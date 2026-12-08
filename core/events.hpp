@@ -11,13 +11,20 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
     std::optional<PlayerStart> target{};
     int index=1,value=0;
 };
+struct CommonEvent {
+    int id;
+    std::string name;
+    std::vector<EventCommand> commands{};
+};
+using CommonEvents=std::vector<CommonEvent>;
+constexpr std::size_t maxCommonEvents=256,maxExpandedCommands=4096;
 struct EventPage {
     EventTrigger trigger=EventTrigger::Action;
     bool solid=true;
@@ -46,7 +53,8 @@ struct MapEvent {
     std::vector<EventPage> pages{};
 };
 constexpr std::size_t maxEvents=4096;
-void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps);
+void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps,const CommonEvents& common={});
+bool commonReferencesMap(const CommonEvents& common,MapId map) noexcept;
 bool validRoute(const EventPage& page) noexcept;
 std::vector<std::string> choiceOptions(const std::string& text);
 EventPage legacyPage(const MapEvent& event);
@@ -60,7 +68,7 @@ const MapEvent* eventAt(const std::vector<MapEvent>& events,MapId map,Cell cell)
 const MapEvent* actionEvent(const std::vector<MapEvent>& events,MapId map,Cell cell,Direction direction,const GameState& state=GameState{}) noexcept;
 bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell cell,const GameState& state=GameState{}) noexcept;
 struct EventSequence {
-    explicit EventSequence(GameState* shared=nullptr):shared_(shared){}
+    explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr):shared_(shared),common_(common){}
     GameState state;
     std::string message;
     std::optional<PlayerStart> transfer;
@@ -75,6 +83,7 @@ struct EventSequence {
     std::optional<PlayerStart> takeTransfer();
 private:
     GameState* shared_=nullptr;
+    const CommonEvents* common_=nullptr;
     GameState& gameState() noexcept {return shared_?*shared_:state;}
     std::vector<EventCommand> commands_;
     std::size_t cursor_=0;
