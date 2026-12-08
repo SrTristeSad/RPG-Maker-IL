@@ -1,0 +1,65 @@
+#pragma once
+#include "database.hpp"
+#include <map>
+#include <random>
+#include <optional>
+namespace il {
+constexpr int maxPartySize=4,maxInventoryCount=99;
+struct Battler {
+    RecordId id=0;
+    std::string name;
+    Parameters parameters{};
+    int hp=0,mp=0,tp=0;
+    bool guarding=false;
+    std::map<RecordId,int> states;
+    bool alive() const noexcept {return hp>0;}
+};
+struct PartyActor {
+    Battler battler;
+    int level=1;
+    long long exp=0;
+};
+struct Party {
+    std::vector<PartyActor> actors;
+    std::map<std::pair<DropKind,RecordId>,int> inventory;
+    long long gold=0;
+    int count(DropKind kind,RecordId id) const;
+    bool changeItem(DropKind kind,RecordId id,int delta);
+    bool useItem(const Database& db,RecordId id,std::size_t target);
+    void gainExperience(const Database& db,long long amount);
+};
+Party createParty(const Database& db,const std::vector<RecordId>& ids);
+Parameters effectiveParameters(const Database& db,const Battler& battler);
+bool applyState(const Database& db,Battler& battler,RecordId id,int turns);
+enum class BattleResult { Ongoing, Victory, Defeat };
+enum class BattleAction { Attack, Guard, Skill, Item };
+class Battle {
+public:
+    Battle(const Database& db,Party& party,RecordId troopId,std::uint32_t seed=1);
+    BattleResult result() const noexcept {return result_;}
+    const std::vector<Battler>& enemies() const noexcept {return enemies_;}
+    const std::vector<TroopMember>& members() const noexcept {return members_;}
+    std::size_t actorTurn() const noexcept {return actorTurn_;}
+    const std::string& log() const noexcept {return log_;}
+    int round() const noexcept {return round_;}
+    bool act(BattleAction action,std::size_t target=0,RecordId id=0);
+    void advanceRestrictedRound();
+private:
+    const Database& db_;
+    Party& party_;
+    std::vector<Battler> enemies_;
+    std::vector<TroopMember> members_;
+    std::mt19937 rng_;
+    BattleResult result_=BattleResult::Ongoing;
+    std::size_t actorTurn_=0;
+    int round_=1;
+    std::string log_;
+    bool cannotAct(const Battler& b) const;
+    void attack(Battler& source,Battler& target,int power,bool magical);
+    bool skill(Battler& source,const SkillRecord& skill,const std::vector<Battler*>& allies,const std::vector<Battler*>& opponents,std::size_t target);
+    void enemyTurn();
+    void nextActor();
+    void finishRound();
+    void evaluate();
+};
+}

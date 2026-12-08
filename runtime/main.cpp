@@ -8,6 +8,7 @@
 #include "player.hpp"
 #include "event_scheduler.hpp"
 #include "lua_script.hpp"
+#include "battle.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -180,6 +181,32 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
     }
     require(SDL_RenderPresent(r));
 }
+// Diagnostic battle view. Full battle UI is a later stage.
+void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& party){
+    require(SDL_SetRenderDrawColor(r,29,36,52,255));require(SDL_RenderClear(r));
+    require(SDL_SetRenderDrawColor(r,245,245,245,255));
+    require(SDL_RenderDebugText(r,24,18,("Battle test / Round "+std::to_string(battle.round())).c_str()));
+    for(std::size_t i=0;i<battle.enemies().size();++i){
+        const auto& e=battle.enemies()[i];const auto& m=battle.members()[i];
+        if(!e.alive())continue;
+        const float x=static_cast<float>(std::clamp(m.x,48,viewW-120)),y=static_cast<float>(std::clamp(m.y,72,viewH-220));
+        solid(r,{x-24,y-50,48,42},105,155,110);
+        solid(r,{x-30,y,60,5},70,70,70);
+        solid(r,{x-30,y,60.0f*e.hp/e.parameters[0],5},90,200,100);
+        require(SDL_SetRenderDrawColor(r,245,245,245,255));
+        require(SDL_RenderDebugText(r,x-30,y+8,("["+std::to_string(i+1)+"] "+e.name.substr(0,18)).c_str()));
+    }
+    solid(r,{12,viewH-160,viewW-24,148},15,22,34);
+    require(SDL_SetRenderDrawColor(r,245,245,245,255));
+    for(std::size_t i=0;i<party.actors.size();++i){
+        const auto& a=party.actors[i];
+        std::string line=(i==battle.actorTurn()?"> ":"  ")+a.battler.name.substr(0,18)+" Lv"+std::to_string(a.level)+" HP "+std::to_string(a.battler.hp)+"/"+std::to_string(a.battler.parameters[0])+" MP "+std::to_string(a.battler.mp);
+        require(SDL_RenderDebugText(r,24,viewH-148+static_cast<float>(i)*18,line.c_str()));
+    }
+    require(SDL_RenderDebugText(r,24,viewH-60,battle.log().substr(0,94).c_str()));
+    require(SDL_RenderDebugText(r,24,viewH-30,battle.result()==il::BattleResult::Ongoing?"1-8: Attack enemy / G: Guard / Enter: advance restricted turn":"Enter: Return to map"));
+    require(SDL_RenderPresent(r));
+}
 il::ProjectDocument sampleProject(){
     il::ProjectDocument d{il::Project{"Runtime test",24,18},il::MapGrid(24,18)};
     for(int y=0;y<18;++y)for(int x=0;x<24;++x)d.map.setTile(x,y,0,1);
@@ -202,6 +229,10 @@ il::ProjectDocument sampleProject(){
     guide.spritePng=d.characterPng;second.spritePng=d.characterPng;
     d.events[0].pages={guide,second};
     d.events[0].message.clear();
+    d.database.classes.push_back({1,"Warrior"});
+    d.database.actors.push_back({1,"Hero","","",1,1,99});
+    il::EnemyRecord slime;slime.id=1;slime.name="Slime";slime.parameters[0]=10;slime.gold=5;slime.exp=10;
+    d.database.enemies.push_back(slime);d.database.troops.push_back({1,"Slime",{{1,408,250,false}}});
     return d;
 }
 }
@@ -282,22 +313,50 @@ int main(int argc,char** argv){
             if(mapId!=2 || !player || player->cell().x!=0)return 10;
             sequence.message="Welcome!";
         }
+        std::vector<il::RecordId> startingActors;
+        for(const auto& a:document.database.actors){if(startingActors.size()>=il::maxPartySize)break;startingActors.push_back(a.id);}
+        auto party=il::createParty(document.database,startingActors);
+        std::optional<il::Battle> battle;
+        if(smoke){
+            battle.emplace(document.database,party,1);
+            renderBattle(renderer.get(),*battle,party);
+            if(!battle->act(il::BattleAction::Attack,0) || battle->result()!=il::BattleResult::Victory || party.gold!=5)return 12;
+            battle.reset();
+        }
         bool running=true;
         auto last=SDL_GetTicks();
         do{
-            SDL_Event event;bool action=false;int choice=-1;
+            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;
             while(SDL_PollEvent(&event)){
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE))running=false;
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat){
                     switch(event.key.key){
                         case SDLK_1:choice=0;break;case SDLK_2:choice=1;break;
-                        case SDLK_3:choice=2;break;case SDLK_4:choice=3;break;default:break;
+                        case SDLK_3:choice=2;break;case SDLK_4:choice=3;break;case SDLK_5:choice=4;break;case SDLK_6:choice=5;break;
+                        case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=true;break;case SDLK_G:guard=true;break;default:break;
                     }
                 }
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && (event.key.key==SDLK_RETURN || event.key.key==SDLK_SPACE || event.key.key==SDLK_Z))action=true;
             }
             const auto now=SDL_GetTicks();
             const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
+            if(battleTest && !battle && !sequence.active() && player && !player->moving()){
+                if(!party.actors.empty() && !document.database.troops.empty()){
+                    try{battle.emplace(document.database,party,document.database.troops.front().id);}
+                    catch(const std::invalid_argument& error){sequence.message=error.what();}
+                }else sequence.message="Battle test requires actors and troops in the database.";
+            }
+            if(battle){
+                if(battle->result()!=il::BattleResult::Ongoing){
+                    if(action){if(battle->result()==il::BattleResult::Defeat)party=il::createParty(document.database,startingActors);battle.reset();}
+                }else if(choice>=0)battle->act(il::BattleAction::Attack,static_cast<std::size_t>(choice));
+                else if(guard)battle->act(il::BattleAction::Guard);
+                else if(action)battle->advanceRestrictedRound();
+                if(battle)renderBattle(renderer.get(),*battle,party);
+                last=now;
+                if(!smoke)SDL_Delay(16);
+                continue;
+            }
             parallel.tick(document.events,mapId,elapsed);
             routes.tick(document.events,mapId,*map,document.properties,sequence.state,
                         player?std::optional<il::Cell>{player->cell()}:std::nullopt,elapsed,sequence.active() || (player && player->moving()));
