@@ -212,7 +212,7 @@ bool Battle::roll(int percent){
     if(percent<=0)return false;if(percent>=100)return true;
     return std::uniform_int_distribution<int>(1,100)(rng_)<=percent;
 }
-bool Battle::attack(Battler& source,Battler& target,int power,bool magical,RecordId element,const DamageSettings& settings){
+bool Battle::attack(Battler& source,Battler& target,int power,bool magical,RecordId element,const DamageSettings& settings,SkillEffect effect){
     if(!roll(settings.success)||!roll(source.combat.hit)||roll(target.combat.evasion)){
         log_=source.name+" misses "+target.name;return false;
     }
@@ -227,31 +227,42 @@ bool Battle::attack(Battler& source,Battler& target,int power,bool magical,Recor
         damage+=std::uniform_int_distribution<long long>(-range,range)(rng_);
     }
     if(target.guarding && damage>0)damage=std::max(1LL,damage/2);
-    const int actual=static_cast<int>(std::clamp(damage,0LL,static_cast<long long>(target.hp)));
-    target.hp-=actual;source.tp=std::min(100,source.tp+5);
-    log_=source.name+(critical?" critically hits ":" hits ")+target.name+" for "+std::to_string(actual);
+    const bool mp=effect==SkillEffect::DrainMP;
+    auto& resource=mp?target.mp:target.hp;
+    const int actual=static_cast<int>(std::clamp(damage,0LL,static_cast<long long>(resource)));
+    resource-=actual;source.tp=std::min(100,source.tp+5);
+    if(effect==SkillEffect::DrainHP)recover(source,actual,0);
+    if(effect==SkillEffect::DrainMP)recover(source,0,actual);
+    log_=source.name+(critical?" critically hits ":" hits ")+target.name+" for "+std::to_string(actual)+(mp?" MP":" HP");
     return true;
 }
 bool Battle::skill(Battler& source,const SkillRecord& s,const std::vector<Battler*>& allies,const std::vector<Battler*>& opponents,std::size_t target){
     if(source.mp<s.mpCost || source.tp<s.tpCost)return false;
-    const bool damage=s.effect==SkillEffect::PhysicalDamage || s.effect==SkillEffect::MagicDamage;
+    const bool damage=s.effect==SkillEffect::PhysicalDamage || s.effect==SkillEffect::MagicDamage || s.effect==SkillEffect::DrainHP || s.effect==SkillEffect::DrainMP;
+    const bool revive=s.effect==SkillEffect::Revive;
+    const auto eligible=[&](const Battler& b){return revive?!b.alive():b.alive();};
     const bool enemy=s.scope==SkillScope::OneEnemy || s.scope==SkillScope::AllEnemies;
-    if(damage!=enemy)return false;
+    if(damage!=enemy || (revive&&s.scope==SkillScope::User))return false;
     std::vector<Battler*> selected;
     if(s.scope==SkillScope::User)selected.push_back(&source);
     else{
         const auto& list=enemy?opponents:allies;
-        if(s.scope==SkillScope::AllEnemies || s.scope==SkillScope::AllAllies){for(auto* b:list)if(b->alive())selected.push_back(b);}
-        else if(target<list.size() && list[target]->alive())selected.push_back(list[target]);
+        if(s.scope==SkillScope::AllEnemies || s.scope==SkillScope::AllAllies){for(auto* b:list)if(eligible(*b))selected.push_back(b);}
+        else if(target<list.size() && eligible(*list[target]))selected.push_back(list[target]);
     }
     if(selected.empty())return false;
     source.mp-=s.mpCost;source.tp-=s.tpCost;
     std::string report=source.name+" uses "+s.name;
-    for(auto* b:selected){
+    for(int repeat=0;repeat<s.damage.repeats;++repeat)for(auto* b:selected){
+        if(!eligible(*b))continue;
         bool hit=false;
-        if(damage){hit=attack(source,*b,s.power,s.effect==SkillEffect::MagicDamage,s.elementId,s.damage);report+="; "+log_;}
-        else if((hit=roll(s.damage.success)))recover(*b,s.effect==SkillEffect::RecoverHP?s.power:0,s.effect==SkillEffect::RecoverMP?s.power:0);
-        else report+="; misses "+b->name;
+        if(damage){
+            hit=attack(source,*b,s.power,s.effect!=SkillEffect::PhysicalDamage,s.elementId,s.damage,s.effect);report+="; "+log_;
+        }else if((hit=roll(s.damage.success))){
+            if(revive){b->hp=std::clamp(s.power,1,b->parameters[0]);b->guarding=false;report+="; revives "+b->name;}
+            else recover(*b,s.effect==SkillEffect::RecoverHP?s.power:0,s.effect==SkillEffect::RecoverMP?s.power:0);
+        }else report+="; misses "+b->name;
+        if(hit && s.damage.removeStateId)b->states.erase(s.damage.removeStateId);
         if(hit && b->alive() && s.damage.stateId && roll(s.damage.stateChance)){
             if(const auto* state=findState(db_,s.damage.stateId);state && state->maxTurns>0){
                 const int turns=std::uniform_int_distribution<int>(std::max(1,state->minTurns),state->maxTurns)(rng_);
@@ -294,7 +305,10 @@ void Battle::enemyAction(std::size_t index){
         std::size_t selected=target;
         if(!hostile){
             selected=firstAlive(opponents);
-            if(s->scope==SkillScope::OneAlly)for(std::size_t i=0;i<opponents.size();++i)
+            if(s->effect==SkillEffect::Revive){
+                selected=opponents.size();for(std::size_t i=0;i<opponents.size();++i)if(!opponents[i]->alive()){selected=i;break;}
+                if(selected==opponents.size())return false;
+            }else if(s->scope==SkillScope::OneAlly)for(std::size_t i=0;i<opponents.size();++i)
                 if(opponents[i]->alive() && static_cast<long long>(opponents[i]->hp)*opponents[selected]->parameters[0]<static_cast<long long>(opponents[selected]->hp)*opponents[i]->parameters[0])selected=i;
         }
         return skill(e,*s,opponents,allies,selected);
@@ -317,9 +331,10 @@ void Battle::enemyAction(std::size_t index){
                 if(!allowed)continue;
                 if(action.skillId){
                     const auto* s=findSkill(db_,action.skillId);if(!s||e.mp<s->mpCost||e.tp<s->tpCost)continue;
-                    const bool damage=s->effect==SkillEffect::PhysicalDamage||s->effect==SkillEffect::MagicDamage;
+                    const bool damage=s->effect==SkillEffect::PhysicalDamage||s->effect==SkillEffect::MagicDamage||s->effect==SkillEffect::DrainHP||s->effect==SkillEffect::DrainMP;
                     const bool hostile=s->scope==SkillScope::OneEnemy||s->scope==SkillScope::AllEnemies;
                     if(damage!=hostile)continue;
+                    if(s->effect==SkillEffect::Revive&&(s->scope==SkillScope::User||std::none_of(opponents.begin(),opponents.end(),[](const auto* b){return !b->alive();})))continue;
                 }
                 options.push_back(&action);total+=action.rating;
             }
@@ -352,7 +367,7 @@ void Battle::advanceAgility(bool finishCurrent){
     while(result_==BattleResult::Ongoing){
         if(turnCursor_>=turnOrder_.size()){
             if(rolled)return;
-            finishRound();buildTurnOrder();rolled=true;
+            finishRound();if(result_!=BattleResult::Ongoing)return;buildTurnOrder();rolled=true;
         }
         if(turnCursor_>=turnOrder_.size())return;
         const auto turn=turnOrder_[turnCursor_];
@@ -379,13 +394,22 @@ bool Battle::escape(){
     return true;
 }
 void Battle::finishRound(){
-    auto update=[](Battler& b){
+    auto update=[&](Battler& b){
         b.guarding=false;
+        if(b.alive()){
+            long long hp=0,mp=0;
+            for(const auto& [id,turns]:b.states)if(const auto* state=findState(db_,id)){
+                hp+=static_cast<long long>(b.parameters[0])*state->hpRegen/100;
+                mp+=static_cast<long long>(b.parameters[1])*state->mpRegen/100;
+            }
+            b.hp=bounded(static_cast<long long>(b.hp)+hp,b.parameters[0]);
+            b.mp=bounded(static_cast<long long>(b.mp)+mp,b.parameters[1]);
+        }
         for(auto it=b.states.begin();it!=b.states.end();){if(--it->second<=0)it=b.states.erase(it);else ++it;}
     };
     for(auto& a:party_.actors)update(a.battler);
     for(auto& e:enemies_)update(e);
-    ++round_;actorTurn_=0;
+    ++round_;actorTurn_=0;evaluate();
 }
 void Battle::nextActor(){
     // If every actor is restricted, advance only one enemy round per call.
@@ -393,7 +417,7 @@ void Battle::nextActor(){
     while(actorTurn_<party_.actors.size() && cannotAct(party_.actors[actorTurn_].battler))++actorTurn_;
     if(actorTurn_==party_.actors.size()){
         enemyTurn();if(result_!=BattleResult::Ongoing)return;
-        finishRound();
+        finishRound();if(result_!=BattleResult::Ongoing)return;
         while(actorTurn_<party_.actors.size() && cannotAct(party_.actors[actorTurn_].battler))++actorTurn_;
     }
 }

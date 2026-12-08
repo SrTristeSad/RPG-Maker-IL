@@ -97,9 +97,13 @@ bool editDamageSettings(QWidget* parent,il::DamageSettings& damage,const il::Dat
     state->setCurrentIndex(state->findData(static_cast<quint32>(damage.stateId)));auto* chance=number(0,100,damage.stateChance);
     form->addRow("Attack multiplier (%)",atk);form->addRow("Defense multiplier (%)",def);form->addRow("Variance (+/- %)",variance);
     form->addRow("Success (%)",success);form->addRow("Allow critical",critical);form->addRow("Apply state",state);form->addRow("State chance (%)",chance);
+    auto* repeats=number(1,9,damage.repeats);form->addRow("Repeats",repeats);
+    auto* removeState=new QComboBox;removeState->addItem("(None)",0u);
+    for(const auto& s:db.states)removeState->addItem(str(s.name),static_cast<quint32>(s.id));
+    removeState->setCurrentIndex(removeState->findData(static_cast<quint32>(damage.removeStateId)));form->addRow("Remove state on hit",removeState);
     layout->addWidget(new QLabel("Damage = attack * multiplier + power - defense * multiplier. Recovery uses power."));
     if(!acceptDialog(dialog,layout))return false;
-    damage={atk->value(),def->value(),variance->value(),success->value(),critical->isChecked(),state->currentData().toUInt(),chance->value()};return true;
+    damage={atk->value(),def->value(),variance->value(),success->value(),critical->isChecked(),state->currentData().toUInt(),chance->value(),repeats->value(),removeState->currentData().toUInt()};return true;
 }
 bool editClass(QWidget* parent,il::ClassRecord& c,const il::Database& db){
     QDialog dialog(parent);dialog.setWindowTitle("Class");dialog.resize(620,620);
@@ -172,7 +176,7 @@ bool editSkill(QWidget* parent,il::SkillRecord& s,const il::Database& db){
     auto* icon=number(0,65535,s.icon);auto* mp=number(0,il::maxParameter,s.mpCost);auto* tp=number(0,100,s.tpCost);
     auto* power=number(0,il::maxParameter,s.power);
     auto* scope=new QComboBox;scope->addItems({"One Enemy","All Enemies","One Ally","All Allies","User"});scope->setCurrentIndex(static_cast<int>(s.scope));
-    auto* effect=new QComboBox;effect->addItems({"Physical Damage","Magic Damage","Recover HP","Recover MP"});effect->setCurrentIndex(static_cast<int>(s.effect));
+    auto* effect=new QComboBox;effect->addItems({"Physical Damage","Magic Damage","Recover HP","Recover MP","Drain HP","Drain MP","Revive"});effect->setCurrentIndex(static_cast<int>(s.effect));
     form->addRow("Name",name);form->addRow("Description",description);form->addRow("Icon",icon);form->addRow("MP Cost",mp);form->addRow("TP Cost",tp);
     auto* element=new QComboBox;element->addItem("(None)",0u);
     for(const auto& type:db.elements)element->addItem(str(type.name),static_cast<quint32>(type.id));
@@ -342,12 +346,14 @@ bool editState(QWidget* parent,il::StateRecord& state,const il::Database&){
     auto* remove=new QCheckBox;remove->setChecked(state.removeAtBattleEnd);
     form->addRow("Name",name);form->addRow("Icon",icon);form->addRow("Priority",priority);form->addRow("Restriction",restrict);
     form->addRow("Minimum turns",minimum);form->addRow("Maximum turns",maximum);form->addRow("Remove at battle end",remove);
+    auto* hpRegen=number(-100,100,state.hpRegen);auto* mpRegen=number(-100,100,state.mpRegen);
+    form->addRow("HP regeneration / round (%)",hpRegen);form->addRow("MP regeneration / round (%)",mpRegen);
     form->addRow(new QLabel("Parameter rates (%)"));
     auto rates=parameterFields(form,state.rates,1000,false);
     if(!acceptDialog(dialog,layout))return false;
     state.name=utf8(name->text().trimmed());state.icon=icon->value();state.priority=priority->value();
     state.restriction=static_cast<il::StateRestriction>(restrict->currentIndex());state.minTurns=minimum->value();state.maxTurns=maximum->value();
-    state.removeAtBattleEnd=remove->isChecked();for(int i=0;i<8;++i)state.rates[i]=rates[i]->value();return true;
+    state.removeAtBattleEnd=remove->isChecked();state.hpRegen=hpRegen->value();state.mpRegen=mpRegen->value();for(int i=0;i<8;++i)state.rates[i]=rates[i]->value();return true;
 }
 bool editAnimation(QWidget* parent,il::AnimationRecord& a,const il::Database&){
     auto next=a;QDialog dialog(parent);dialog.setWindowTitle("Animation");dialog.resize(520,530);

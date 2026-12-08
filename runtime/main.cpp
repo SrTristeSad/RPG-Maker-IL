@@ -795,7 +795,7 @@ int main(int argc,char** argv){
                                 else if(skill->scope==il::SkillScope::AllEnemies){for(std::size_t i=0;i<battle->enemies().size();++i)if(battle->enemies()[i].alive())enemyPosition(i);}
                                 else if(skill->scope==il::SkillScope::User)allyPosition(battle->actorTurn());
                                 else if(skill->scope==il::SkillScope::OneAlly && target<party.actors.size())allyPosition(target);
-                                else if(skill->scope==il::SkillScope::AllAllies){for(std::size_t i=0;i<party.actors.size();++i)if(party.actors[i].battler.alive())allyPosition(i);}
+                                else if(skill->scope==il::SkillScope::AllAllies){for(std::size_t i=0;i<party.actors.size();++i)if(party.actors[i].battler.alive()!=(skill->effect==il::SkillEffect::Revive))allyPosition(i);}
                             }
                             acted=battle->act(battleMenu==BattleMenu::Skill?il::BattleAction::Skill:il::BattleAction::Item,target,options[selection]);
                             if(acted && animation)battleAnimation.begin(renderer.get(),*animation,now,std::move(positions));

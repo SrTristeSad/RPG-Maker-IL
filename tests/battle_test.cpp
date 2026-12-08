@@ -97,5 +97,22 @@ int main(){
     CHECK(escape.canEscape()&&escape.escape()&&escape.result()==BattleResult::Escaped&&escapeParty.gold==0);
     auto trappedParty=createParty(rules,{1});Battle trapped(rules,trappedParty,1,42);
     CHECK(!trapped.escape()&&trapped.result()==BattleResult::Ongoing);
+    Database effects;effects.classes.push_back({1,"Class"});effects.actors.push_back({1,"Hero","","",1,1,99});effects.actors.push_back({2,"Ally","","",1,1,99});
+    EnemyRecord dummy;dummy.id=1;dummy.name="Dummy";dummy.parameters={200,40,0,0,0,0,0,0};dummy.combat.hit=0;
+    effects.enemies.push_back(dummy);effects.troops.push_back({1,"Dummy",{{1,100,100,false}}});
+    StateRecord dot;dot.id=1;dot.name="Poison";dot.minTurns=2;dot.maxTurns=2;dot.hpRegen=-10;effects.states.push_back(dot);
+    SkillRecord drain;drain.id=1;drain.name="Drain";drain.effect=SkillEffect::DrainHP;drain.power=10;drain.damage.attackPercent=0;drain.damage.defensePercent=0;drain.damage.repeats=2;drain.damage.stateId=1;
+    effects.skills.push_back(drain);
+    SkillRecord revive;revive.id=2;revive.name="Revive";revive.effect=SkillEffect::Revive;revive.scope=SkillScope::OneAlly;revive.power=30;effects.skills.push_back(revive);
+    SkillRecord mana=drain;mana.id=3;mana.name="Mana Drain";mana.effect=SkillEffect::DrainMP;mana.damage.repeats=1;mana.damage.stateId=0;effects.skills.push_back(mana);
+    validateDatabase(effects);auto team=createParty(effects,{1,2});team.actors[0].battler.hp=30;team.actors[1].battler.hp=0;
+    Battle life(effects,team,1,4);
+    CHECK(life.act(BattleAction::Skill,0,1)&&team.actors[0].battler.hp==50&&life.enemies()[0].hp==160);
+    CHECK(life.act(BattleAction::Skill,1,2)&&team.actors[1].battler.hp==30);
+    CHECK(life.act(BattleAction::Guard)&&life.enemies()[0].hp==140&&life.enemies()[0].states.empty());
+    team.actors[0].battler.mp=0;CHECK(life.act(BattleAction::Skill,0,3)&&team.actors[0].battler.mp==10&&life.enemies()[0].mp==30);
+    // End-of-round poison can finish combat even when neither side attacks.
+    auto doomed=createParty(effects,{1});doomed.actors[0].battler.hp=1;CHECK(applyState(effects,doomed.actors[0].battler,1,2));
+    Battle poisoned(effects,doomed,1);CHECK(poisoned.act(BattleAction::Guard)&&poisoned.result()==BattleResult::Defeat);
     std::cout<<"Battle tests passed\n";
 }

@@ -218,7 +218,7 @@ std::string encodeProject(const ProjectDocument& d) {
     };
     const auto encodeDamage=[](const DamageSettings& d){
         return Json{{"attackPercent",d.attackPercent},{"defensePercent",d.defensePercent},{"variance",d.variance},{"success",d.success},
-            {"critical",d.critical},{"stateId",d.stateId},{"stateChance",d.stateChance}};
+            {"critical",d.critical},{"stateId",d.stateId},{"stateChance",d.stateChance},{"repeats",d.repeats},{"removeStateId",d.removeStateId}};
     };
     Json actors=Json::array(),classes=Json::array(),items=Json::array();
     for(const auto& a:d.database.actors)actors.push_back(Json{{"id",a.id},{"name",a.name},{"nickname",a.nickname},
@@ -247,7 +247,7 @@ std::string encodeProject(const ProjectDocument& d) {
         troops.push_back(Json{{"id",troop.id},{"name",troop.name},{"members",std::move(members)}});
     }
     for(const auto& s:d.database.states)states.push_back(Json{{"id",s.id},{"name",s.name},{"icon",s.icon},{"priority",s.priority},
-        {"restriction",static_cast<int>(s.restriction)},{"minTurns",s.minTurns},{"maxTurns",s.maxTurns},{"removeAtBattleEnd",s.removeAtBattleEnd},{"rates",s.rates}});
+        {"restriction",static_cast<int>(s.restriction)},{"minTurns",s.minTurns},{"maxTurns",s.maxTurns},{"removeAtBattleEnd",s.removeAtBattleEnd},{"rates",s.rates},{"hpRegen",s.hpRegen},{"mpRegen",s.mpRegen}});
     if(d.startingParty)root["startingParty"]=*d.startingParty;
     Json encounters=Json::array();
     for(const auto& table:d.encounters){
@@ -458,7 +458,9 @@ ProjectDocument decodeProject(std::string_view text) {
             DamageSettings d;if(!row.contains("damage"))return d;const auto& v=row.at("damage");
             d.attackPercent=number(v,"attackPercent",1000);d.defensePercent=number(v,"defensePercent",1000);
             d.variance=number(v,"variance",100);d.success=number(v,"success",100);d.critical=v.at("critical").get<bool>();
-            d.stateId=id(v,"stateId");d.stateChance=number(v,"stateChance",100);return d;
+            d.stateId=id(v,"stateId");d.stateChance=number(v,"stateChance",100);
+            if(v.contains("repeats"))d.repeats=number(v,"repeats",9);
+            if(v.contains("removeStateId"))d.removeStateId=id(v,"removeStateId");return d;
         };
         for(const auto& row:readList("actors")){
             ActorRecord actor{
@@ -503,7 +505,7 @@ ProjectDocument decodeProject(std::string_view text) {
         if(db.contains("skills"))for(const auto& row:readList("skills"))result.database.skills.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
             number(row,"mpCost",maxParameter),number(row,"tpCost",100),number(row,"power",maxParameter),
-            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3)),row.contains("elementId")?id(row,"elementId"):0u,row.contains("animationId")?id(row,"animationId"):0u,readDamage(row)});
+            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",6)),row.contains("elementId")?id(row,"elementId"):0u,row.contains("animationId")?id(row,"animationId"):0u,readDamage(row)});
         if(db.contains("weapons"))for(const auto& row:readList("weapons"))result.database.weapons.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row),row.contains("typeId")?id(row,"typeId"):0u});
         if(db.contains("armors"))for(const auto& row:readList("armors"))result.database.armors.push_back({
@@ -542,7 +544,7 @@ ProjectDocument decodeProject(std::string_view text) {
         if(db.contains("states"))for(const auto& row:readList("states"))result.database.states.push_back({
             id(row,"id"),row.at("name").get<std::string>(),number(row,"icon",65535),number(row,"priority",100),
             static_cast<StateRestriction>(number(row,"restriction",1)),number(row,"minTurns",999),number(row,"maxTurns",999),
-            row.at("removeAtBattleEnd").get<bool>(),params(row,"rates")});
+            row.at("removeAtBattleEnd").get<bool>(),params(row,"rates"),row.contains("hpRegen")?signedNumber(row.at("hpRegen")):0,row.contains("mpRegen")?signedNumber(row.at("mpRegen")):0});
         if(db.contains("animations"))for(const auto& row:readList("animations"))result.database.animations.push_back({
             id(row,"id"),row.at("name").get<std::string>(),fromHex(row.at("png").get_ref<const std::string&>()),
             number(row,"columns",16),number(row,"rows",16),number(row,"frames",256),number(row,"fps",60)});

@@ -82,7 +82,7 @@ private:
     void enemyAction(std::size_t index);
     void cleanup();
     bool cannotAct(const Battler& b) const;
-    bool attack(Battler& source,Battler& target,int power,bool magical,RecordId element=0,const DamageSettings& settings=DamageSettings{});
+    bool attack(Battler& source,Battler& target,int power,bool magical,RecordId element=0,const DamageSettings& settings=DamageSettings{},SkillEffect effect=SkillEffect::PhysicalDamage);
     bool roll(int percent);
     bool skill(Battler& source,const SkillRecord& skill,const std::vector<Battler*>& allies,const std::vector<Battler*>& opponents,std::size_t target);
     void enemyTurn();

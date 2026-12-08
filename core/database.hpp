@@ -29,6 +29,8 @@ struct DamageSettings {
     bool critical=true;
     RecordId stateId=0;
     int stateChance=100;
+    int repeats=1;
+    RecordId removeStateId=0;
 };
 struct ClassRecord {
     RecordId id=0;
@@ -48,7 +50,7 @@ struct ItemRecord {
     int recoverHP=0,recoverMP=0;
 };
 enum class SkillScope { OneEnemy, AllEnemies, OneAlly, AllAllies, User };
-enum class SkillEffect { PhysicalDamage, MagicDamage, RecoverHP, RecoverMP };
+enum class SkillEffect { PhysicalDamage, MagicDamage, RecoverHP, RecoverMP, DrainHP, DrainMP, Revive };
 struct SkillRecord {
     RecordId id=0;
     std::string name,description;
@@ -118,6 +120,7 @@ struct StateRecord {
     int minTurns=1,maxTurns=3;
     bool removeAtBattleEnd=true;
     Parameters rates{100,100,100,100,100,100,100,100};
+    int hpRegen=0,mpRegen=0; // signed percentage of base maximum per round
 };
 constexpr std::size_t maxTroopMembers=8,maxEnemySkills=32,maxEnemyDrops=3;
 constexpr int maxReward=99999999;

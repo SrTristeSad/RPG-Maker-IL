@@ -73,7 +73,7 @@ void validateDatabase(const Database& db){
     for(const auto& skill:db.skills){
         const auto& v=skill.damage;
         if(!bounded(v.attackPercent,1000)||!bounded(v.defensePercent,1000)||!bounded(v.variance,100)||!bounded(v.success,100)||
-           !bounded(v.stateChance,100)||(v.stateId&&!findState(db,v.stateId)))throw std::invalid_argument("Invalid skill combat settings");
+           !bounded(v.stateChance,100)||v.repeats<1||v.repeats>9||(v.stateId&&!findState(db,v.stateId))||(v.removeStateId&&!findState(db,v.removeStateId)))throw std::invalid_argument("Invalid skill combat settings");
     }
     for(const auto& e:db.enemies){
         if(e.parameters[0]<1 || !std::all_of(e.parameters.begin(),e.parameters.end(),[](int n){return bounded(n,maxParameter);}) ||
@@ -106,7 +106,7 @@ void validateDatabase(const Database& db){
             throw std::invalid_argument("Invalid troop member");
     }
     for(const auto& s:db.states){
-        if(!bounded(s.icon,65535) || !bounded(s.priority,100) || s.minTurns<0 || s.maxTurns<s.minTurns || s.maxTurns>999 ||
+        if(s.hpRegen < -100 || s.hpRegen>100 || s.mpRegen < -100 || s.mpRegen>100 || !bounded(s.icon,65535) || !bounded(s.priority,100) || s.minTurns<0 || s.maxTurns<s.minTurns || s.maxTurns>999 ||
            (s.restriction!=StateRestriction::None && s.restriction!=StateRestriction::CannotAct) ||
            !std::all_of(s.rates.begin(),s.rates.end(),[](int n){return bounded(n,1000);}))
             throw std::invalid_argument("Invalid state");
@@ -120,7 +120,7 @@ void validateDatabase(const Database& db){
         throw std::invalid_argument("Invalid armor");
     for(const auto& s:db.skills)if(s.description.size()>4096 || !bounded(s.icon,65535) || !bounded(s.mpCost,maxParameter) ||
         !bounded(s.tpCost,100) || !bounded(s.power,maxParameter) || static_cast<int>(s.scope)<0 || static_cast<int>(s.scope)>4 ||
-        static_cast<int>(s.effect)<0 || static_cast<int>(s.effect)>3)throw std::invalid_argument("Invalid skill");
+        static_cast<int>(s.effect)<0 || static_cast<int>(s.effect)>6)throw std::invalid_argument("Invalid skill");
     for(const auto& c:db.classes){
         if(c.learnings){
             std::set<RecordId> seen;
