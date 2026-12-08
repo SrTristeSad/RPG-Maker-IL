@@ -518,13 +518,20 @@ int main(int argc,char** argv){
         party.changeGold(document.database.system.startingGold);
         sequence.rewardHandler=[&](const il::EventCommand& command){
             switch(command.kind){
+                case il::CommandKind::ChangePartyMember:return party.changeMember(document.database,static_cast<il::RecordId>(command.index),command.value!=0);
+                case il::CommandKind::ChangeHP:return party.changeHp(static_cast<il::RecordId>(command.index),command.value,command.extra!=0);
+                case il::CommandKind::ChangeMP:return party.changeMp(static_cast<il::RecordId>(command.index),command.value);
+                case il::CommandKind::RecoverAll:return party.recoverAll(static_cast<il::RecordId>(command.index));
+                case il::CommandKind::ChangeState:return party.changeState(document.database,static_cast<il::RecordId>(command.index),command.value);
+                case il::CommandKind::ChangeEquipment:return party.changeEquipment(document.database,static_cast<il::RecordId>(command.index),command.extra,static_cast<il::RecordId>(command.value));
                 case il::CommandKind::ChangeGold:party.changeGold(command.value);return true;
                 case il::CommandKind::ChangeExp:party.gainExperience(document.database,command.value);return true;
-                case il::CommandKind::ChangeItem:{
+                case il::CommandKind::ChangeItem:case il::CommandKind::ChangeWeapon:case il::CommandKind::ChangeArmor:{
                     const auto id=static_cast<il::RecordId>(command.index);
-                    if(!il::findItem(document.database,id))return false;
-                    const int old=party.count(il::DropKind::Item,id);
-                    return party.changeItem(il::DropKind::Item,id,std::clamp(old+command.value,0,il::maxInventoryCount)-old);
+                    const auto kind=command.kind==il::CommandKind::ChangeItem?il::DropKind::Item:command.kind==il::CommandKind::ChangeWeapon?il::DropKind::Weapon:il::DropKind::Armor;
+                    if(!il::merchandisePrice(document.database,kind,id))return false;
+                    const int old=party.count(kind,id);
+                    return party.changeItem(kind,id,std::clamp(old+command.value,0,il::maxInventoryCount)-old);
                 }
                 default:return false;
             }

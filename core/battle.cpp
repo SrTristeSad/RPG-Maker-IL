@@ -81,6 +81,57 @@ bool Party::equip(const Database& db,std::size_t index,int slot,RecordId id){
     if(old)++items[{kind,old}];
     inventory=std::move(items);actors[index]=std::move(next);return true;
 }
+PartyActor* Party::findMember(RecordId id) noexcept{
+    for(auto& a:actors)if(a.battler.id==id)return &a;
+    auto it=reserves.find(id);return it==reserves.end()?nullptr:&it->second;
+}
+bool Party::changeMember(const Database& db,RecordId id,bool add){
+    if(!findActor(db,id))return false;
+    auto it=std::find_if(actors.begin(),actors.end(),[&](const auto& a){return a.battler.id==id;});
+    if(add){
+        if(it!=actors.end())return true;
+        if(actors.size()>=maxPartySize)return false;
+        auto reserve=reserves.find(id);
+        if(reserve!=reserves.end()){actors.push_back(reserve->second);reserves.erase(reserve);}
+        else{auto initial=createParty(db,{id});actors.push_back(std::move(initial.actors.front()));}
+    }else if(it!=actors.end()){
+        reserves.insert_or_assign(id,*it);actors.erase(it);
+    }
+    return true;
+}
+namespace {
+template<class F> bool affectActors(Party& party,RecordId id,F fn){
+    if(!id){for(auto& a:party.actors)fn(a.battler);return true;}
+    if(auto* a=party.findMember(id)){fn(a->battler);return true;}
+    return false;
+}
+}
+bool Party::changeHp(RecordId id,int delta,bool allowKnockout){
+    return affectActors(*this,id,[&](Battler& b){
+        if(!b.alive())return;
+        const auto hp=static_cast<long long>(b.hp)+delta;
+        b.hp=static_cast<int>(std::clamp(hp,allowKnockout?0LL:1LL,static_cast<long long>(b.parameters[0])));
+    });
+}
+bool Party::changeMp(RecordId id,int delta){
+    return affectActors(*this,id,[&](Battler& b){b.mp=bounded(static_cast<long long>(b.mp)+delta,b.parameters[1]);});
+}
+bool Party::recoverAll(RecordId id){
+    return affectActors(*this,id,[](Battler& b){b.hp=b.parameters[0];b.mp=b.parameters[1];b.tp=0;b.states.clear();b.guarding=false;});
+}
+bool Party::changeState(const Database& db,RecordId id,int signedStateId){
+    if(!signedStateId || signedStateId < -static_cast<int>(maxRecordId) || signedStateId>static_cast<int>(maxRecordId))return false;
+    const auto stateId=static_cast<RecordId>(signedStateId<0?-signedStateId:signedStateId);
+    const auto* state=findState(db,stateId);if(!state)return false;
+    return affectActors(*this,id,[&](Battler& b){
+        if(signedStateId<0)b.states.erase(stateId);
+        else if(b.alive() && state->maxTurns>0)b.states[stateId]=std::max(1,state->minTurns);
+    });
+}
+bool Party::changeEquipment(const Database& db,RecordId id,int slot,RecordId equipmentId){
+    const auto it=std::find_if(actors.begin(),actors.end(),[&](const auto& a){return a.battler.id==id;});
+    return it!=actors.end() && equip(db,static_cast<std::size_t>(it-actors.begin()),slot,equipmentId);
+}
 bool Party::moveActor(std::size_t from,std::size_t to){
     if(from>=actors.size() || to>=actors.size())return false;
     if(from<to)std::rotate(actors.begin()+from,actors.begin()+from+1,actors.begin()+to+1);

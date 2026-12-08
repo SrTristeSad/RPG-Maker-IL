@@ -185,6 +185,7 @@ std::string encodeProject(const ProjectDocument& d) {
                 Json commands=Json::array();
                 for(const auto& command:page.commands){
                     Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
+                    if(command.extra)item["extra"]=command.extra;
                     if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
                     if(!command.goods.empty()){Json goods=Json::array();for(const auto& g:command.goods)goods.push_back(Json::array({static_cast<int>(g.kind),g.id,g.price}));item["goods"]=std::move(goods);}
                     commands.push_back(std::move(item));
@@ -203,6 +204,7 @@ std::string encodeProject(const ProjectDocument& d) {
         Json commands=Json::array();
         for(const auto& command:e.commands){
             Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
+                    if(command.extra)item["extra"]=command.extra;
             if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
                     if(!command.goods.empty()){Json goods=Json::array();for(const auto& g:command.goods)goods.push_back(Json::array({static_cast<int>(g.kind),g.id,g.price}));item["goods"]=std::move(goods);}
             commands.push_back(std::move(item));
@@ -351,9 +353,9 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),19));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),27));
             command.text=c.at("text").get<std::string>();
-            command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
+            command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
             if(c.contains("target")){
                 const auto& tr=c.at("target");
                 if(!tr.is_array()||tr.size()!=3)throw std::invalid_argument("Invalid command target");
@@ -574,6 +576,19 @@ void validateRpgReferences(const ProjectDocument& document){
             if(c.kind==CommandKind::Battle && !findTroop(document.database,static_cast<RecordId>(c.index)))
                 throw std::invalid_argument("Battle Processing references a missing troop");
             if(c.kind==CommandKind::Shop)validateShopGoods(document.database,c.goods);
+            const auto& db=document.database;
+            if(c.kind>=CommandKind::ChangePartyMember && c.kind<=CommandKind::ChangeEquipment){
+                if(c.index && !findActor(db,static_cast<RecordId>(c.index)))throw std::invalid_argument("Party command references missing actor");
+                if(c.kind==CommandKind::ChangeState){
+                    if(c.value < -maxGameValues||c.value>maxGameValues||!findState(db,static_cast<RecordId>(c.value<0?-c.value:c.value)))throw std::invalid_argument("Missing state");
+                }
+                if(c.kind==CommandKind::ChangeEquipment && c.value){
+                    if(c.extra==0){if(!findWeapon(db,static_cast<RecordId>(c.value)))throw std::invalid_argument("Missing equipment weapon");}
+                    else{const auto* armor=findArmor(db,static_cast<RecordId>(c.value));if(!armor || static_cast<int>(armor->slot)!=c.extra-1)throw std::invalid_argument("Invalid equipment armor slot");}
+                }
+            }
+            if(c.kind==CommandKind::ChangeWeapon && !findWeapon(db,static_cast<RecordId>(c.index)))throw std::invalid_argument("Missing inventory weapon");
+            if(c.kind==CommandKind::ChangeArmor && !findArmor(db,static_cast<RecordId>(c.index)))throw std::invalid_argument("Missing inventory armor");
             if(c.kind==CommandKind::ChangeItem && !findItem(document.database,static_cast<RecordId>(c.index)))
                 throw std::invalid_argument("Change Item references a missing item");
         }

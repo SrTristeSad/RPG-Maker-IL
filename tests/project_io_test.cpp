@@ -90,11 +90,14 @@ int main() {
     doc.database.system.terms[static_cast<std::size_t>(il::Term::Gold)]="Coins";
     doc.database.animations.push_back({1,"Spark",header,2,1,2,10});doc.database.skills[0].animationId=1;
     il::EventCommand shop;shop.kind=il::CommandKind::Shop;shop.goods={{il::DropKind::Item,1,15},{il::DropKind::Weapon,1,-1}};shop.value=1;
+    il::EventCommand hp;hp.kind=il::CommandKind::ChangeHP;hp.index=0;hp.value=-20;hp.extra=1;
+    doc.commonEvents[0].commands.push_back(hp);
     doc.commonEvents[0].commands.push_back(shop);
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.commonEvents[0].commands[2].kind==il::CommandKind::ChangeHP && decoded.commonEvents[0].commands[2].index==0 && decoded.commonEvents[0].commands[2].extra==1);
     CHECK(decoded.commonEvents[0].commands.back().kind==il::CommandKind::Shop && decoded.commonEvents[0].commands.back().goods.size()==2 && decoded.commonEvents[0].commands.back().goods[1].price==-1);
     CHECK(decoded.database.animations.size()==1 && decoded.database.animations[0].png==header && decoded.database.skills[0].animationId==1);
     CHECK(decoded.database.system.startingGold==75 && !decoded.database.system.encountersEnabled && !decoded.database.system.showEnemyHP);

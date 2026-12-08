@@ -52,7 +52,7 @@ void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& 
                 throw std::invalid_argument("Recursive or excessively nested common event");
             stack.push_back(target->id);expandCommands(target->commands,common,output,stack,parallel,visits);stack.pop_back();
         }else{
-            if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle || command.kind==CommandKind::ChangeGold || command.kind==CommandKind::ChangeItem || command.kind==CommandKind::ChangeExp || command.kind==CommandKind::Shop))
+            if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle || command.kind==CommandKind::ChangeGold || command.kind==CommandKind::ChangeItem || command.kind==CommandKind::ChangeExp || command.kind==CommandKind::Shop || static_cast<int>(command.kind)>=static_cast<int>(CommandKind::ChangePartyMember)))
                 throw std::invalid_argument("Parallel common calls cannot show text, choices or transfer");
             if(output.size()>=maxExpandedCommands)throw std::invalid_argument("Expanded event command limit exceeded");
             output.push_back(command);
@@ -116,7 +116,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                 if(command.target && !validCell(command.target->map,command.target->cell))
                     throw std::invalid_argument("Invalid command transfer");
                 if(page.trigger==EventTrigger::Parallel && (command.kind==CommandKind::Text ||
-                    command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle || command.kind==CommandKind::ChangeGold || command.kind==CommandKind::ChangeItem || command.kind==CommandKind::ChangeExp || command.kind==CommandKind::Shop))
+                    command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle || command.kind==CommandKind::ChangeGold || command.kind==CommandKind::ChangeItem || command.kind==CommandKind::ChangeExp || command.kind==CommandKind::Shop || static_cast<int>(command.kind)>=static_cast<int>(CommandKind::ChangePartyMember)))
                     throw std::invalid_argument("Parallel pages cannot show text, choices or transfer");
                 switch(command.kind){
                     case CommandKind::Text:break;
@@ -132,6 +132,18 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::ChangeGold:if(!validNumber(command.value))throw std::invalid_argument("Invalid gold change");break;
                     case CommandKind::ChangeItem:if(!validIndex(command.index) || command.value < -99 || command.value>99)throw std::invalid_argument("Invalid item change");break;
                     case CommandKind::ChangeExp:if(command.value<0 || !validNumber(command.value))throw std::invalid_argument("Invalid EXP reward");break;
+                    case CommandKind::ChangePartyMember:
+                        if(!validIndex(command.index)||(command.value!=0&&command.value!=1))throw std::invalid_argument("Invalid party member command");break;
+                    case CommandKind::ChangeHP:case CommandKind::ChangeMP:
+                        if(command.index<0||command.index>maxGameValues||!validNumber(command.value)||(command.kind==CommandKind::ChangeHP&&command.extra!=0&&command.extra!=1))throw std::invalid_argument("Invalid resource change");break;
+                    case CommandKind::RecoverAll:
+                        if(command.index<0||command.index>maxGameValues)throw std::invalid_argument("Invalid recovery target");break;
+                    case CommandKind::ChangeState:
+                        if(command.index<0||command.index>maxGameValues||!command.value||command.value < -maxGameValues||command.value>maxGameValues)throw std::invalid_argument("Invalid state change");break;
+                    case CommandKind::ChangeEquipment:
+                        if(!validIndex(command.index)||command.value<0||command.value>maxGameValues||command.extra<0||command.extra>4)throw std::invalid_argument("Invalid equipment change");break;
+                    case CommandKind::ChangeWeapon:case CommandKind::ChangeArmor:
+                        if(!validIndex(command.index)||command.value < -99||command.value>99)throw std::invalid_argument("Invalid equipment inventory change");break;
                     case CommandKind::Shop:{
                         if(command.goods.empty() || command.goods.size()>maxShopGoods || (command.value!=0 && command.value!=1))throw std::invalid_argument("Invalid shop command");
                         std::set<std::pair<DropKind,RecordId>> seen;
@@ -256,8 +268,11 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::ChangePartyMember:case CommandKind::ChangeHP:case CommandKind::ChangeMP:
+            case CommandKind::RecoverAll:case CommandKind::ChangeState:case CommandKind::ChangeEquipment:
+            case CommandKind::ChangeWeapon:case CommandKind::ChangeArmor:
             case CommandKind::ChangeGold:case CommandKind::ChangeItem:case CommandKind::ChangeExp:
-                if(!rewardHandler || !rewardHandler(c)){message="Unable to apply party reward.";cursor_=commands_.size();}
+                if(!rewardHandler || !rewardHandler(c)){message="Unable to apply party command.";cursor_=commands_.size();}
                 break;
             case CommandKind::Battle:battleRequest=BattleRequest{c.index,c.value};break;
             case CommandKind::Shop:shopRequest=ShopRequest{c.goods,c.value!=0};break;

@@ -36,5 +36,9 @@ int main(){
     const auto path=dir/"slot.json";writeSave(path,doc,saved);CHECK(readSave(path,doc).party.gold==73);
     saved.party.gold=74;writeSave(path,doc,saved);CHECK(readSave(path,doc).party.gold==74);
     CHECK(rejects([&]{writeSave(path,doc,invalid);})&&readSave(path,doc).party.gold==74);
+    CHECK(saved.party.changeMember(doc.database,1,false));
+    auto reserveSave=decodeSave(doc,encodeSave(doc,saved));
+    CHECK(reserveSave.party.actors.empty() && reserveSave.party.reserves.at(1).weaponId==1);
+    CHECK(reserveSave.party.changeMember(doc.database,1,true)&&reserveSave.party.actors[0].battler.hp==43);
     std::cout<<"Save tests passed\n";
 }

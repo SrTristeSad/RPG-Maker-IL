@@ -123,5 +123,13 @@ int main(){
     resetSeq.message="Pending";resetSeq.waitMs=100;resetSeq.battleRequest=BattleRequest{1,1};
     resetSeq.reset();
     CHECK(!resetSeq.active() && !resetSeq.state.switches[1] && resetSeq.state.variables[1]==0 && static_cast<bool>(resetSeq.rewardHandler));
+    MapEvent control{82,1,{0,0},"Party Control"};EventPage controlPage;
+    EventCommand hp;hp.kind=CommandKind::ChangeHP;hp.index=0;hp.value=-10;hp.extra=1;
+    controlPage.commands={hp,{CommandKind::RecoverAll,"",{},0,0}};control.pages={controlPage};
+    validateEvents({control},maps);EventSequence actorSeq;int handled=0;
+    actorSeq.rewardHandler=[&](const EventCommand&){++handled;return true;};
+    actorSeq.begin(control);CHECK(handled==2&&!actorSeq.active());
+    control.pages[0].trigger=EventTrigger::Parallel;rejected=false;
+    try{validateEvents({control},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }

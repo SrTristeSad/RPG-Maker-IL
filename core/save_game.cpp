@@ -36,7 +36,7 @@ void validate(const ProjectDocument& doc,const SaveGame& save){
     if(!passable)throw std::invalid_argument("Saved player tile blocked");
     if(save.party.actors.size()>maxPartySize || save.party.gold<0 || save.party.gold>maxStoredMoney)throw std::invalid_argument("Invalid saved party");
     std::set<RecordId> seen;
-    for(const auto& a:save.party.actors){
+    const auto validateActor=[&](const PartyActor& a){
         const auto* def=findActor(doc.database,a.battler.id);
         if(!def || !seen.insert(def->id).second || a.level<1 || a.level>def->maxLevel || a.exp<0 || a.exp>maxStoredExp)
             throw std::invalid_argument("Invalid saved actor");
@@ -46,6 +46,11 @@ void validate(const ProjectDocument& doc,const SaveGame& save){
             throw std::invalid_argument("Invalid saved actor resources");
         for(const auto& [id,turns]:a.battler.states)if(!findState(doc.database,id) || turns<1 || turns>999)
             throw std::invalid_argument("Invalid saved state");
+    };
+    for(const auto& a:save.party.actors)validateActor(a);
+    if(save.party.reserves.size()>maxRecordId)throw std::invalid_argument("Too many saved reserves");
+    for(const auto& [id,a]:save.party.reserves){
+        if(id!=a.battler.id)throw std::invalid_argument("Invalid reserve ID");validateActor(a);
     }
     for(const auto& [key,count]:save.party.inventory)
         if(!knownItem(doc.database,key.first,key.second) || count<1 || count>maxInventoryCount)
@@ -81,11 +86,14 @@ SaveGame captureGame(const ProjectDocument& doc,const Player& player,MapId map,c
 std::string encodeSave(const ProjectDocument& doc,const SaveGame& save){
     validate(doc,save);
     Json actors=Json::array(),inventory=Json::array(),switches=Json::array(),variables=Json::array(),local=Json::array(),positions=Json::array();
-    for(const auto& a:save.party.actors){
+    Json reserves=Json::array();
+    const auto encodeActor=[](const PartyActor& a){
         Json states=Json::array();for(const auto& [id,turns]:a.battler.states)states.push_back(Json::array({id,turns}));
-        actors.push_back(Json{{"id",a.battler.id},{"level",a.level},{"exp",a.exp},{"hp",a.battler.hp},{"mp",a.battler.mp},{"tp",a.battler.tp},
-            {"weapon",a.weaponId},{"armors",a.armorIds},{"states",std::move(states)}});
-    }
+        return Json{{"id",a.battler.id},{"level",a.level},{"exp",a.exp},{"hp",a.battler.hp},{"mp",a.battler.mp},{"tp",a.battler.tp},
+            {"weapon",a.weaponId},{"armors",a.armorIds},{"states",std::move(states)}};
+    };
+    for(const auto& a:save.party.actors)actors.push_back(encodeActor(a));
+    for(const auto& [id,a]:save.party.reserves)reserves.push_back(encodeActor(a));
     for(const auto& [key,count]:save.party.inventory)inventory.push_back(Json::array({static_cast<int>(key.first),key.second,count}));
     for(int i=1;i<=maxGameValues;++i){
         if(save.state.switches[i])switches.push_back(i);
@@ -95,7 +103,7 @@ std::string encodeSave(const ProjectDocument& doc,const SaveGame& save){
     for(const auto& [id,cell]:save.eventPositions)positions.push_back(Json::array({id,cell.x,cell.y}));
     Json root={{"format","rpg-maker-il-save"},{"version",1},{"projectTitle",doc.project.title},
         {"position",Json::array({save.position.map,save.position.cell.x,save.position.cell.y,static_cast<int>(save.facing)})},
-        {"gold",save.party.gold},{"actors",std::move(actors)},{"inventory",std::move(inventory)},{"switches",std::move(switches)},
+        {"gold",save.party.gold},{"actors",std::move(actors)},{"reserves",std::move(reserves)},{"inventory",std::move(inventory)},{"switches",std::move(switches)},
         {"variables",std::move(variables)},{"selfSwitches",std::move(local)},{"eventPositions",std::move(positions)}};
     auto text=root.dump();if(text.size()>maxSaveBytes)throw std::invalid_argument("Save too large");return text;
 }
@@ -112,7 +120,7 @@ SaveGame decodeSave(const ProjectDocument& doc,std::string_view text){
     SaveGame save;const auto& p=list("position",4);tuple(p,4);
     save.position={static_cast<MapId>(integer(p.at(0),1,maxMapId)),{static_cast<int>(integer(p.at(1),0,255)),static_cast<int>(integer(p.at(2),0,255))}};
     save.facing=static_cast<Direction>(integer(p.at(3),0,3));save.party.gold=integer(root.at("gold"),0,maxStoredMoney);
-    for(const auto& row:list("actors",maxPartySize)){
+    const auto decodeActor=[&](const Json& row){
         const auto id=record(row.at("id"));const auto* def=findActor(doc.database,id);if(!def)throw std::invalid_argument("Unknown actor");
         PartyActor a;a.battler.id=id;a.battler.name=def->name;a.level=static_cast<int>(integer(row.at("level"),1,def->maxLevel));a.exp=integer(row.at("exp"),0,maxStoredExp);
         a.weaponId=static_cast<RecordId>(integer(row.at("weapon"),0,maxRecordId));const auto& armor=row.at("armors");tuple(armor,4);
@@ -122,7 +130,12 @@ SaveGame decodeSave(const ProjectDocument& doc,std::string_view text){
         a.battler.hp=static_cast<int>(integer(row.at("hp"),0,a.battler.parameters[0]));a.battler.mp=static_cast<int>(integer(row.at("mp"),0,a.battler.parameters[1]));a.battler.tp=static_cast<int>(integer(row.at("tp"),0,100));
         const auto& states=row.at("states");if(!states.is_array()||states.size()>maxRecordId)throw std::invalid_argument("Invalid states");
         for(const auto& entry:states){tuple(entry,2);if(!a.battler.states.emplace(record(entry.at(0)),static_cast<int>(integer(entry.at(1),1,999))).second)throw std::invalid_argument("Duplicate state");}
-        save.party.actors.push_back(std::move(a));
+        return a;
+    };
+    for(const auto& row:list("actors",maxPartySize))save.party.actors.push_back(decodeActor(row));
+    if(root.contains("reserves"))for(const auto& row:list("reserves",maxRecordId)){
+        auto a=decodeActor(row);const auto id=a.battler.id;
+        if(!save.party.reserves.emplace(id,std::move(a)).second)throw std::invalid_argument("Duplicate reserve");
     }
     for(const auto& row:list("inventory",maxRecordId*3)){
         tuple(row,3);const auto key=std::make_pair(static_cast<DropKind>(integer(row.at(0),0,2)),record(row.at(1)));

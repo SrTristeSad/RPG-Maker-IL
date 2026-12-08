@@ -25,12 +25,20 @@ struct Party {
     std::vector<PartyActor> actors;
     std::map<std::pair<DropKind,RecordId>,int> inventory;
     long long gold=0;
+    std::map<RecordId,PartyActor> reserves; // departed actors retain their progress
     int count(DropKind kind,RecordId id) const;
     bool changeItem(DropKind kind,RecordId id,int delta);
     bool useItem(const Database& db,RecordId id,std::size_t target);
     // Slots: 0 weapon, 1 shield, 2 head, 3 body, 4 accessory. ID 0 unequips.
     bool equip(const Database& db,std::size_t actor,int slot,RecordId id);
     bool moveActor(std::size_t from,std::size_t to);
+    bool changeMember(const Database&,RecordId,bool add);
+    PartyActor* findMember(RecordId) noexcept;
+    bool changeHp(RecordId,int delta,bool allowKnockout);
+    bool changeMp(RecordId,int delta);
+    bool recoverAll(RecordId);
+    bool changeState(const Database&,RecordId,int signedStateId);
+    bool changeEquipment(const Database&,RecordId,int slot,RecordId equipmentId);
     bool useSkill(const Database& db,std::size_t actor,RecordId id,std::size_t target);
     void changeGold(long long delta);
     void gainExperience(const Database& db,long long amount);

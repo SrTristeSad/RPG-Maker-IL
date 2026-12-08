@@ -53,5 +53,14 @@ int main(){
     CHECK(field.useSkill(db,1,2,0) && field.actors[0].battler.hp==30 && field.actors[1].battler.mp==mp-3);
     CHECK(!field.useSkill(db,1,1,0));CHECK(field.moveActor(0,1) && field.actors[1].weaponId==2);
     CHECK(field.equip(db,1,2,0) && field.count(DropKind::Armor,1)==1);
+    CHECK(field.changeMember(db,1,false)&&field.actors.size()==1&&field.reserves.at(1).weaponId==2);
+    CHECK(field.changeHp(1,-999,false)&&field.reserves.at(1).battler.hp==1);
+    CHECK(field.changeMember(db,1,true)&&field.actors.size()==2&&field.actors[1].level==2&&field.actors[1].weaponId==2&&field.reserves.empty());
+    CHECK(field.changeHp(1,-999,true)&&field.actors[1].battler.hp==0);
+    CHECK(field.recoverAll(0)&&field.actors[1].battler.hp==field.actors[1].battler.parameters[0]);
+    CHECK(field.changeState(db,1,1)&&field.actors[1].battler.states.count(1));
+    CHECK(field.changeState(db,1,-1)&&!field.actors[1].battler.states.count(1));
+    CHECK(field.changeMp(1,-999)&&field.actors[1].battler.mp==0);
+    CHECK(!field.changeEquipment(db,1,0,999));
     std::cout<<"Battle tests passed\n";
 }
