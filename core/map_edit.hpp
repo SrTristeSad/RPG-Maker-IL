@@ -12,6 +12,21 @@ struct TileEdit {
     TileId value;
 };
 
+// Rectangular source selection, row-major; zero is an explicit erase tile.
+class TileBrush {
+public:
+    explicit TileBrush(TileId tile=1);
+    TileBrush(int width,int height,std::vector<TileId> tiles);
+    int width() const noexcept { return width_; }
+    int height() const noexcept { return height_; }
+    TileId at(int x,int y) const;
+    TileId repeated(int x,int y) const;
+    std::vector<TileEdit> stamp(const MapGrid& map,int x,int y,int layer) const;
+private:
+    int width_=1,height_=1;
+    std::vector<TileId> tiles_;
+};
+
 // Owns the map so all mutations participate in undo/redo.
 class MapEdit {
 public:
@@ -21,6 +36,9 @@ public:
     bool rectangle(int x1, int y1, int x2, int y2, int layer, TileId value);
     bool ellipse(int x1, int y1, int x2, int y2, int layer, TileId value);
     bool flood(int x, int y, int layer, TileId value);
+    bool rectangle(int x1,int y1,int x2,int y2,int layer,const TileBrush& brush);
+    bool ellipse(int x1,int y1,int x2,int y2,int layer,const TileBrush& brush);
+    bool flood(int x,int y,int layer,const TileBrush& brush);
     bool undo();
     bool redo();
     bool canUndo() const noexcept { return !undo_.empty(); }

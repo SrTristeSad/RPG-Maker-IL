@@ -18,6 +18,29 @@ bool ellipseContains(int x,int y,int x1,int y1,int x2,int y2) noexcept {
     const auto dy=2*(static_cast<std::int64_t>(y)-y1)+1-h;
     return dx*dx*h*h + dy*dy*w*w <= w*w*h*h;
 }
+TileBrush::TileBrush(TileId tile):tiles_{tile} {}
+TileBrush::TileBrush(int width,int height,std::vector<TileId> tiles)
+    :width_(width),height_(height),tiles_(std::move(tiles)) {
+    if (width<1 || height<1 || width>16 || height>16 ||
+        tiles_.size()!=static_cast<std::size_t>(width)*height)
+        throw std::invalid_argument("Invalid brush dimensions");
+}
+TileId TileBrush::at(int x,int y) const {
+    if (x<0 || x>=width_ || y<0 || y>=height_) throw std::out_of_range("Invalid brush coordinate");
+    return tiles_[static_cast<std::size_t>(y)*width_+x];
+}
+TileId TileBrush::repeated(int x,int y) const {
+    return at((x%width_+width_)%width_,(y%height_+height_)%height_);
+}
+std::vector<TileEdit> TileBrush::stamp(const MapGrid& map,int x,int y,int layer) const {
+    if (!map.contains(x,y,layer)) throw std::out_of_range("Invalid stamp origin");
+    std::vector<TileEdit> edits;
+    edits.reserve(tiles_.size());
+    for (int dy=0;dy<height_;++dy) for (int dx=0;dx<width_;++dx)
+        if (map.contains(x+dx,y+dy,layer)) edits.push_back({x+dx,y+dy,layer,at(dx,dy)});
+    return edits;
+}
+
 MapEdit::MapEdit(MapGrid grid, std::size_t historyLimit)
     : grid_(std::move(grid)), limit_(historyLimit) {
     if (limit_ == 0 || limit_ > 1024)
@@ -72,6 +95,9 @@ bool MapEdit::redo() {
 }
 
 bool MapEdit::rectangle(int x1,int y1,int x2,int y2,int layer,TileId value) {
+    return rectangle(x1,y1,x2,y2,layer,TileBrush(value));
+}
+bool MapEdit::rectangle(int x1,int y1,int x2,int y2,int layer,const TileBrush& brush) {
     if (!grid_.contains(x1,y1,layer) || !grid_.contains(x2,y2,layer))
         throw std::out_of_range("Invalid rectangle");
     if (x1 > x2) std::swap(x1,x2);
@@ -79,11 +105,14 @@ bool MapEdit::rectangle(int x1,int y1,int x2,int y2,int layer,TileId value) {
     std::vector<TileEdit> edits;
     edits.reserve(static_cast<std::size_t>(x2-x1+1)*(y2-y1+1));
     for (int y=y1;y<=y2;++y)
-        for (int x=x1;x<=x2;++x) edits.push_back({x,y,layer,value});
+        for (int x=x1;x<=x2;++x) edits.push_back({x,y,layer,brush.repeated(x-x1,y-y1)});
     return apply(edits);
 }
 
 bool MapEdit::ellipse(int x1,int y1,int x2,int y2,int layer,TileId value) {
+    return ellipse(x1,y1,x2,y2,layer,TileBrush(value));
+}
+bool MapEdit::ellipse(int x1,int y1,int x2,int y2,int layer,const TileBrush& brush) {
     if (!grid_.contains(x1,y1,layer) || !grid_.contains(x2,y2,layer))
         throw std::out_of_range("Invalid ellipse");
     if (x1>x2) std::swap(x1,x2);
@@ -92,13 +121,16 @@ bool MapEdit::ellipse(int x1,int y1,int x2,int y2,int layer,TileId value) {
     edits.reserve(static_cast<std::size_t>(x2-x1+1)*(y2-y1+1));
     for (int y=y1;y<=y2;++y)
         for (int x=x1;x<=x2;++x)
-            if (ellipseContains(x,y,x1,y1,x2,y2)) edits.push_back({x,y,layer,value});
+            if (ellipseContains(x,y,x1,y1,x2,y2)) edits.push_back({x,y,layer,brush.repeated(x-x1,y-y1)});
     return apply(edits);
 }
 
 bool MapEdit::flood(int x,int y,int layer,TileId value) {
+    return flood(x,y,layer,TileBrush(value));
+}
+bool MapEdit::flood(int x,int y,int layer,const TileBrush& brush) {
     const auto target = grid_.tile(x,y,layer);
-    if (target == value) return false;
+    if (brush.width()==1 && brush.height()==1 && target==brush.at(0,0)) return false;
     const auto w = grid_.width(), h = grid_.height();
     std::vector<bool> visited(static_cast<std::size_t>(w)*h,false);
     std::vector<TileEdit> queue;
@@ -108,7 +140,7 @@ bool MapEdit::flood(int x,int y,int layer,TileId value) {
         const auto i = static_cast<std::size_t>(ny)*w+nx;
         if (visited[i] || grid_.tile(nx,ny,layer) != target) return;
         visited[i] = true;
-        queue.push_back({nx,ny,layer,value});
+        queue.push_back({nx,ny,layer,brush.repeated(nx-x,ny-y)});
     };
     add(x,y);
     for (std::size_t i=0;i<queue.size();++i) {

@@ -8,7 +8,7 @@
 class QMenu;
 class QToolBar;
 class QTreeWidget;
-class QListWidget;
+class QTableWidget;
 class QTabWidget;
 class QScrollArea;
 class QLabel;
@@ -34,8 +34,10 @@ private:
     QLabel* coordinates_;
     il::MapEdit* editor_=nullptr;
     int layer_=0;
-    il::TileId brush_=1;
+    il::TileBrush brush_{1};
     void selectBrush(il::TileId id);
+    void selectPattern(il::TileBrush brush);
+    void paletteSelection(int tab);
     void pickBrush(il::TileId id);
     SheetImages sheets_{};
     void rebuildPalette(int tab);

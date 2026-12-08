@@ -14,7 +14,12 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
-#include <QListWidget>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QAbstractItemView>
+#include <QItemSelectionModel>
+#include <map>
+#include <optional>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -76,7 +81,7 @@ public:
     const MapWorkspace::SheetImages* sheets=nullptr;
     int pixels=48;
     int layer=0;
-    il::TileId brush=1;
+    il::TileBrush brush{1};
     Tool tool=Tool::Pencil;
     std::function<void()> changed;
     std::function<void(QPoint)> hovered;
@@ -95,7 +100,9 @@ protected:
             p.fillRect(r,((x+y)%2) ? QColor(218,218,218) : QColor(238,238,238));
             for (int z=0;z<il::MapGrid::layerCount;++z) {
                 auto id=grid.tile(x,y,z);
-                if (dragging && z==layer && preview(x,y)) id=brush;
+                if (z==layer) {
+                    if (const auto value=preview(x,y)) id=*value;
+                }
                 p.setOpacity(z==layer ? 1.0 : 0.45);
                 if (!sheets || !drawImported(p,r,id,*sheets)) drawTile(p,r,id);
             }
@@ -119,7 +126,8 @@ protected:
             if (editor->flood(cell.x(),cell.y(),layer,brush)) fireChanged();
             return;
         }
-        dragging=true; start=last=cell; stroke.clear(); stroke.insert({cell.x(),cell.y()});
+        dragging=true; start=last=cell; stroke.clear();
+        if (tool==Tool::Pencil) { last=QPoint(0,0); addStamp(last); }
         update();
     }
     void mouseMoveEvent(QMouseEvent* event) override {
@@ -129,8 +137,10 @@ protected:
         if (!dragging || !(event->buttons() & Qt::LeftButton)) return;
         cell.setX(std::clamp(cell.x(),0,editor->grid().width()-1));
         cell.setY(std::clamp(cell.y(),0,editor->grid().height()-1));
-        if (tool==Tool::Pencil) addLine(last,cell);
-        last=cell;
+        if (tool==Tool::Pencil) {
+            const auto next=anchorAt(cell);
+            addLine(last,next); last=next;
+        } else last=cell;
         update();
     }
     void mouseReleaseEvent(QMouseEvent* event) override {
@@ -138,15 +148,17 @@ protected:
         QPoint cell=cellAt(event->position());
         cell.setX(std::clamp(cell.x(),0,editor->grid().width()-1));
         cell.setY(std::clamp(cell.y(),0,editor->grid().height()-1));
-        if (tool==Tool::Pencil) addLine(last,cell);
-        last=cell; dragging=false;
+        if (tool==Tool::Pencil) {
+            const auto next=anchorAt(cell);
+            addLine(last,next); last=next;
+        } else last=cell; dragging=false;
         bool edited=false;
         if (tool==Tool::Rectangle) edited=editor->rectangle(start.x(),start.y(),last.x(),last.y(),layer,brush);
         else if (tool==Tool::Ellipse) edited=editor->ellipse(start.x(),start.y(),last.x(),last.y(),layer,brush);
         else {
             std::vector<il::TileEdit> batch;
             batch.reserve(stroke.size());
-            for (const auto& c:stroke) batch.push_back({c.first,c.second,layer,brush});
+            for (const auto& c:stroke) batch.push_back({c.first.first,c.first.second,layer,c.second});
             edited=editor->apply(batch);
         }
         stroke.clear();
@@ -163,20 +175,35 @@ protected:
 private:
     bool dragging=false;
     QPoint start,last;
-    std::set<std::pair<int,int>> stroke;
+    std::map<std::pair<int,int>,il::TileId> stroke;
     QPoint cellAt(QPointF pos) const { return QPoint(static_cast<int>(std::floor(pos.x()/pixels)),static_cast<int>(std::floor(pos.y()/pixels))); }
     bool inside(QPoint c) const { return editor && editor->grid().contains(c.x(),c.y(),layer); }
-    bool preview(int x,int y) const {
-        if (tool==Tool::Pencil) return stroke.count({x,y})!=0;
-        if (tool==Tool::Ellipse) return il::ellipseContains(x,y,start.x(),start.y(),last.x(),last.y());
-        return x>=std::min(start.x(),last.x()) && x<=std::max(start.x(),last.x()) &&
-               y>=std::min(start.y(),last.y()) && y<=std::max(start.y(),last.y());
+    std::optional<il::TileId> preview(int x,int y) const {
+        if (!dragging) return {};
+        if (tool==Tool::Pencil) {
+            const auto found=stroke.find({x,y});
+            return found==stroke.end() ? std::optional<il::TileId>{} : std::optional<il::TileId>{found->second};
+        }
+        const int left=std::min(start.x(),last.x()), top=std::min(start.y(),last.y());
+        if (x<left || x>std::max(start.x(),last.x()) || y<top || y>std::max(start.y(),last.y())) return {};
+        if (tool==Tool::Ellipse && !il::ellipseContains(x,y,start.x(),start.y(),last.x(),last.y())) return {};
+        return brush.repeated(x-left,y-top);
+    }
+    QPoint anchorAt(QPoint cell) const {
+        return QPoint(static_cast<int>(std::floor(static_cast<double>(cell.x()-start.x())/brush.width())),
+                      static_cast<int>(std::floor(static_cast<double>(cell.y()-start.y())/brush.height())));
+    }
+    void addStamp(QPoint anchor) {
+        const int x=start.x()+anchor.x()*brush.width(), y=start.y()+anchor.y()*brush.height();
+        // Clip stamps on every map edge, including origins left/above the map.
+        for (int dy=0;dy<brush.height();++dy) for (int dx=0;dx<brush.width();++dx)
+            if (editor->grid().contains(x+dx,y+dy,layer)) stroke[{x+dx,y+dy}]=brush.at(dx,dy);
     }
     void addLine(QPoint a,QPoint b) {
         int x=a.x(),y=a.y(), dx=std::abs(b.x()-x),dy=-std::abs(b.y()-y);
         int sx=x<b.x()?1:-1,sy=y<b.y()?1:-1,err=dx+dy;
         for (;;) {
-            stroke.insert({x,y});
+            addStamp(QPoint(x,y));
             if (x==b.x() && y==b.y()) break;
             const int e=2*err;
             if (e>=dy) {err+=dy;x+=sx;}
@@ -194,32 +221,21 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     tabs_=new QTabWidget(left);
     tabs_->setTabPosition(QTabWidget::South);
     for (int t=0;t<5;++t) {
-        auto* palette=new QListWidget;
-        palette->setViewMode(QListView::IconMode);
-        palette->setResizeMode(QListView::Adjust);
-        palette->setMovement(QListView::Static);
+        auto* palette=new QTableWidget;
+        palette->setSelectionMode(QAbstractItemView::ContiguousSelection);
+        palette->setSelectionBehavior(QAbstractItemView::SelectItems);
+        palette->setEditTriggers(QAbstractItemView::NoEditTriggers);
         palette->setIconSize(QSize(36,36));
-        palette->setGridSize(QSize(44,56));
-        for (int i=0;i<24;++i) {
-            const il::TileId id=(t==1 && i==0) ? 0 : static_cast<il::TileId>(t*24+i+1);
-            QPixmap pix(36,36); pix.fill(QColor(240,240,240));
-            QPainter painter(&pix);
-            if (id) drawTile(painter,pix.rect(),id);
-            else { painter.setPen(Qt::darkGray); painter.drawLine(0,0,35,35); painter.drawLine(0,35,35,0); }
-            painter.end();
-            auto* item=new QListWidgetItem(QIcon(pix),QString::number(id),palette);
-            item->setData(Qt::UserRole,static_cast<quint32>(id));
-        }
-        connect(palette,&QListWidget::currentItemChanged,this,[this](QListWidgetItem* item,QListWidgetItem*){
-            if (item) selectBrush(item->data(Qt::UserRole).toUInt());
-        });
+        palette->horizontalHeader()->hide(); palette->verticalHeader()->hide();
+        palette->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+        palette->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+        palette->horizontalHeader()->setDefaultSectionSize(40);
+        palette->verticalHeader()->setDefaultSectionSize(40);
         tabs_->addTab(palette,QString(QChar(static_cast<char16_t>('A'+t))));
-        palette->setCurrentRow(0);
+        rebuildPalette(t);
+        connect(palette,&QTableWidget::itemSelectionChanged,this,[this,t]{ if(tabs_->currentIndex()==t) paletteSelection(t); });
     }
-    connect(tabs_,&QTabWidget::currentChanged,this,[this](int index){
-        auto* list=qobject_cast<QListWidget*>(tabs_->widget(index));
-        if (list && list->currentItem()) selectBrush(list->currentItem()->data(Qt::UserRole).toUInt());
-    });
+    connect(tabs_,&QTabWidget::currentChanged,this,[this](int index){paletteSelection(index);});
     selectBrush(1);
     maps_=new QTreeWidget(left);
     maps_->setHeaderHidden(true);
@@ -241,7 +257,7 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     canvas_->picked=[this](il::TileId id){pickBrush(id);};
     canvas_->hovered=[this](QPoint pos){
         coordinates_->setText(pos.x()<0 ? QStringLiteral("Map") :
-            QStringLiteral("MAP001  (%1, %2)  Layer %3  Tile %4").arg(pos.x()).arg(pos.y()).arg(layer_+1).arg(brush_));
+            QStringLiteral("MAP001  (%1, %2)  Layer %3  Tile %4").arg(pos.x()).arg(pos.y()).arg(layer_+1).arg(brush_.at(0,0)));
     };
     setProjectOpen(false);
 }
@@ -261,60 +277,85 @@ MapWorkspace::SheetImages MapWorkspace::decodeSheets(const il::TilesetSheets& sh
 void MapWorkspace::setSheets(SheetImages images) {
     canvas_->cancelStroke();
     sheets_=std::move(images);
-    for (int t=1;t<5;++t) rebuildPalette(t);
+    for (int t=0;t<5;++t) rebuildPalette(t);
     pickBrush(1);
     canvas_->update();
 }
 void MapWorkspace::rebuildPalette(int tab) {
-    auto* palette=qobject_cast<QListWidget*>(tabs_->widget(tab));
+    auto* palette=qobject_cast<QTableWidget*>(tabs_->widget(tab));
     const QSignalBlocker blocker(palette);
     palette->clear();
-    const auto add=[&](il::TileId id) {
+    const QImage image=tab>0 ? sheets_[tab-1] : QImage{};
+    const int cols=image.isNull()?4:image.width()/48;
+    const int rows=image.isNull()?6:image.height()/48;
+    const int offset=tab>0?1:0;
+    palette->setColumnCount(cols);
+    palette->setRowCount(rows+offset);
+    const auto add=[&](int row,int col,il::TileId id) {
         QPixmap pix(36,36); pix.fill(QColor(240,240,240));
         QPainter p(&pix);
         if (!id) {p.setPen(Qt::darkGray);p.drawLine(0,0,35,35);p.drawLine(0,35,35,0);}
         else if (!drawImported(p,pix.rect(),id,sheets_)) drawTile(p,pix.rect(),id);
         p.end();
-        auto* item=new QListWidgetItem(QIcon(pix),QString::number(id),palette);
+        auto* item=new QTableWidgetItem(QIcon(pix),QString());
+        item->setToolTip(QString::number(id));
         item->setData(Qt::UserRole,static_cast<quint32>(id));
+        palette->setItem(row,col,item);
     };
-    add(0);
-    const auto& image=sheets_[tab-1];
-    if (!image.isNull()) {
-        for (int y=0;y<image.height()/48;++y)
-            for (int x=0;x<image.width()/48;++x)
-                add(il::importedTileBase+(tab-1)*il::importedTilesPerSheet+y*16+x);
-    } else {
-        for (int i=0;i<24;++i) {
-            if (tab==1 && i==0) continue;
-            add(static_cast<il::TileId>(tab*24+i+1));
-        }
+    if (offset) add(0,0,0);
+    for (int y=0;y<rows;++y) for (int x=0;x<cols;++x) {
+        const auto id=image.isNull()?static_cast<il::TileId>(tab*24+y*cols+x+1):
+            il::importedTileBase+(tab-1)*il::importedTilesPerSheet+y*16+x;
+        if (image.isNull() && tab==1 && y==0 && x==0) continue; // preserve old placeholder ID mapping
+        add(y+offset,x,id);
     }
-    palette->setCurrentRow(0);
+    palette->setCurrentCell(0,0);
 }
-void MapWorkspace::selectBrush(il::TileId id) {
-    brush_=id;
-    if (canvas_) { canvas_->cancelStroke(); canvas_->brush=id; }
+void MapWorkspace::selectBrush(il::TileId id) { selectPattern(il::TileBrush(id)); }
+void MapWorkspace::selectPattern(il::TileBrush brush) {
+    brush_=std::move(brush);
+    if (canvas_) { canvas_->cancelStroke(); canvas_->brush=brush_; }
+}
+void MapWorkspace::paletteSelection(int tab) {
+    if (tab<0) return;
+    auto* table=qobject_cast<QTableWidget*>(tabs_->widget(tab));
+    if (!table) return;
+    const auto ranges=table->selectedRanges();
+    if (ranges.isEmpty()) return;
+    const auto r=ranges.first();
+    const auto single=[&] {
+        auto* item=table->currentItem();
+        if (item) selectBrush(item->data(Qt::UserRole).toUInt());
+    };
+    if (ranges.size()!=1 || (tab>0 && r.topRow()==0)) { single(); return; }
+    std::vector<il::TileId> ids;
+    for (int y=r.topRow();y<=r.bottomRow();++y)
+        for (int x=r.leftColumn();x<=r.rightColumn();++x) {
+            auto* item=table->item(y,x);
+            if (!item) {single();return;}
+            ids.push_back(item->data(Qt::UserRole).toUInt());
+        }
+    selectPattern(il::TileBrush(r.columnCount(),r.rowCount(),std::move(ids)));
 }
 void MapWorkspace::pickBrush(il::TileId id) {
     for (int t=0;t<tabs_->count();++t) {
-        auto* list=qobject_cast<QListWidget*>(tabs_->widget(t));
-        if (!list) continue;
-        for (int i=0;i<list->count();++i) {
-            auto* item=list->item(i);
-            if (item->data(Qt::UserRole).toUInt()!=id) continue;
+        auto* table=qobject_cast<QTableWidget*>(tabs_->widget(t));
+        if (!table) continue;
+        for (int y=0;y<table->rowCount();++y) for (int x=0;x<table->columnCount();++x) {
+            auto* item=table->item(y,x);
+            if (!item || item->data(Qt::UserRole).toUInt()!=id) continue;
             const QSignalBlocker blockTabs(tabs_);
-            const QSignalBlocker blockList(list);
+            const QSignalBlocker blockTable(table);
             tabs_->setCurrentIndex(t);
-            list->setCurrentItem(item);
-            list->scrollToItem(item);
+            table->clearSelection();
+            table->setCurrentCell(y,x,QItemSelectionModel::ClearAndSelect);
+            table->scrollToItem(item);
             selectBrush(id);
             return;
         }
     }
-    // An imported or external tile may not be present in the placeholder palette.
-    auto* list=qobject_cast<QListWidget*>(tabs_->currentWidget());
-    if (list) { const QSignalBlocker blocker(list); list->setCurrentRow(-1); }
+    auto* table=qobject_cast<QTableWidget*>(tabs_->currentWidget());
+    if (table) { const QSignalBlocker blocker(table); table->clearSelection(); }
     selectBrush(id);
 }
 void MapWorkspace::setEditor(il::MapEdit* editor) { editor_=editor; canvas_->setEditor(editor); }

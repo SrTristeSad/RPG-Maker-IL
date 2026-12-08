@@ -56,5 +56,28 @@ int main() {
     CHECK(il::ellipseContains(0,0,0,0,0,0));
     CHECK(il::ellipseContains(127,127,0,0,255,255));
     CHECK(!il::ellipseContains(0,0,0,0,255,255));
+    il::TileBrush brush(2,2,{10,11,12,13});
+    CHECK(brush.at(1,1)==13 && brush.repeated(-1,-1)==13);
+    il::MapEdit stamps(il::MapGrid(5,5));
+    CHECK(stamps.apply(brush.stamp(stamps.grid(),1,1,2)));
+    CHECK(stamps.grid().tile(1,1,2)==10 && stamps.grid().tile(2,2,2)==13);
+    CHECK(stamps.grid().tile(2,2,1)==0);
+    CHECK(stamps.undo() && stamps.grid().tile(2,2,2)==0);
+    CHECK(stamps.redo() && stamps.grid().tile(2,2,2)==13);
+    CHECK(stamps.apply(brush.stamp(stamps.grid(),4,4,2)));
+    CHECK(stamps.grid().tile(4,4,2)==10);
+    CHECK(stamps.rectangle(3,3,0,0,0,brush));
+    CHECK(stamps.grid().tile(3,3,0)==13 && stamps.grid().tile(2,1,0)==12);
+    CHECK(stamps.ellipse(0,0,4,4,1,brush));
+    CHECK(stamps.grid().tile(0,0,1)==0 && stamps.grid().tile(2,2,1)==10);
+    CHECK(stamps.flood(1,1,3,brush));
+    CHECK(stamps.grid().tile(0,0,3)==13 && stamps.grid().tile(1,1,3)==10);
+    CHECK(stamps.undo() && stamps.grid().tile(0,0,3)==0);
+    caught=false;
+    try { il::TileBrush bad(2,2,{1}); } catch(const std::invalid_argument&) {caught=true;}
+    CHECK(caught);
+    caught=false;
+    try { brush.stamp(stamps.grid(),-1,0,0); } catch(const std::out_of_range&) {caught=true;}
+    CHECK(caught);
     std::cout << "Map edit tests passed\n";
 }

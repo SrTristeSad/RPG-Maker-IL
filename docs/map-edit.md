@@ -15,3 +15,5 @@ and use a byte-budget policy for large edits.
 This is the underlying command model, not a graphical map editor. Tileset
 selection, automatic layer choice, autotile rules, regions, shadows, ellipse
 and persistence are not yet implemented. No MZ asset or source code is used.
+
+TileBrush stores a rectangular 1–16 by 1–16 row-major pattern. Its stamp method clips at right/bottom edges for valid origins, and shape/flood overloads repeat the pattern. The Qt canvas also clips negative stamp origins. Tile zero is an explicit erase. All changes use the existing transactional history.
