@@ -1,0 +1,24 @@
+# Project format (foundation, version 1)
+
+The `.ilproject` file is a UTF-8 JSON document containing one initial map.
+It stores format identifier `rpg-maker-il`, schema version, title, width,
+height, tile size (48), and four arrays of unsigned 32-bit tile IDs.
+Each layer contains width × height elements in row-major order. Tile zero
+is empty. The document currently has an 8 MiB limit and 4096-byte title limit.
+Example:
+
+```json
+{"format":"rpg-maker-il","version":1,"title":"Demo","width":1,"height":1,"tileSize":48,"layers":[[0],[0],[0],[0]]}
+```
+
+The core validates version, dimensions, layer lengths, numeric ranges and
+nesting depth before returning a document. Saves first serialize and write
+a temporary file in a unique directory on the destination filesystem, then
+rename it over the destination. No explicit deletion of the old file is
+performed before replacement. This is not a power-loss durability guarantee,
+and concurrent project writers are not supported.
+
+This format is provisional and not compatible with RPG Maker MZ project files.
+Multiple maps, resources, regions, shadows, events and database records will
+be added in later stages. No editor menu is connected to this API yet.
+nlohmann-json is used for JSON parsing, through CMake/vcpkg.

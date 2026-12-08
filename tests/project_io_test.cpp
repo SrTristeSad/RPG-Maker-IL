@@ -1,0 +1,63 @@
+#include "project_io.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <string>
+
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed at line " << __LINE__ << '\n'; return 1; } } while(false)
+
+template<typename F> bool rejects(F fn) {
+    try { fn(); } catch (const std::exception&) { return true; }
+    return false;
+}
+struct TestFolder {
+    std::filesystem::path path;
+    ~TestFolder() { std::error_code ec; if (!path.empty()) std::filesystem::remove_all(path,ec); }
+};
+int main() {
+    il::ProjectDocument doc{il::Project{"RPG \"IL\" \\ test",2,2},il::MapGrid(2,2)};
+    doc.map.setTile(1,1,3,std::numeric_limits<il::TileId>::max());
+    doc.map.setTile(0,1,1,12);
+    auto encoded = il::encodeProject(doc);
+    auto decoded = il::decodeProject(encoded);
+    CHECK(decoded.project.title==doc.project.title);
+    CHECK(decoded.project.width==2 && decoded.project.height==2);
+    CHECK(decoded.map.tile(1,1,3)==std::numeric_limits<il::TileId>::max());
+    CHECK(decoded.map.tile(0,1,1)==12 && decoded.map.tile(0,1,0)==0);
+    const auto invalid = [&](const std::string& from,const std::string& to) {
+        auto changed=encoded;
+        const auto pos=changed.find(from);
+        if (pos==std::string::npos) return false;
+        changed.replace(pos,from.size(),to);
+        return rejects([&]{ il::decodeProject(changed); });
+    };
+    CHECK(invalid("\"version\":1","\"version\":2"));
+    CHECK(invalid("\"width\":2","\"width\":257"));
+    CHECK(invalid("\"width\":2","\"width\":0"));
+    CHECK(invalid("4294967295","4294967296"));
+    CHECK(invalid("4294967295","-1"));
+    CHECK(invalid("4294967295","1.5"));
+    CHECK(invalid("4294967295","0,0"));
+    CHECK(rejects([&]{ il::decodeProject(encoded.substr(0,encoded.size()/2)); }));
+    CHECK(rejects([&]{ il::decodeProject(std::string(8*1024*1024+1,' ')); }));
+    CHECK(rejects([&]{ il::decodeProject(std::string(100,'[')+std::string(100,']')); }));
+    std::random_device random;
+    const auto candidate=std::filesystem::temp_directory_path()/("il-test-"+std::to_string(random()));
+    CHECK(std::filesystem::create_directory(candidate));
+    TestFolder folder{candidate};
+    const auto file=folder.path/"game.ilproject";
+    il::saveProject(file,doc);
+    CHECK(il::loadProject(file).map.tile(0,1,1)==12);
+    doc.project.title="Updated";
+    il::saveProject(file,doc);
+    CHECK(il::loadProject(file).project.title=="Updated");
+    doc.project.width=3;
+    CHECK(rejects([&]{ il::saveProject(file,doc); }));
+    CHECK(il::loadProject(file).project.title=="Updated");
+    CHECK(rejects([&]{ il::loadProject(folder.path/"missing.ilproject"); }));
+    CHECK(rejects([&]{ il::saveProject(folder.path/"missing"/"game.ilproject",doc); }));
+    std::cout << "Project IO tests passed\n";
+}
