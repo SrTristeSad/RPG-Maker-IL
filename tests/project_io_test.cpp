@@ -93,10 +93,14 @@ int main() {
     il::EventCommand hp;hp.kind=il::CommandKind::ChangeHP;hp.index=0;hp.value=-20;hp.extra=1;
     doc.commonEvents[0].commands.push_back(hp);
     doc.commonEvents[0].commands.push_back(shop);
+    doc.database.classes[0].combat.hit=90;doc.database.enemies[0].combat.elements={{1,50}};
+    doc.database.skills[0].damage.variance=20;doc.database.skills[0].damage.stateId=1;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.classes[0].combat.hit==90 && decoded.database.enemies[0].combat.elements[0].percent==50);
+    CHECK(decoded.database.skills[0].damage.variance==20 && decoded.database.skills[0].damage.stateId==1);
     CHECK(decoded.commonEvents[0].commands[2].kind==il::CommandKind::ChangeHP && decoded.commonEvents[0].commands[2].index==0 && decoded.commonEvents[0].commands[2].extra==1);
     CHECK(decoded.commonEvents[0].commands.back().kind==il::CommandKind::Shop && decoded.commonEvents[0].commands.back().goods.size()==2 && decoded.commonEvents[0].commands.back().goods[1].price==-1);
     CHECK(decoded.database.animations.size()==1 && decoded.database.animations[0].png==header && decoded.database.skills[0].animationId==1);

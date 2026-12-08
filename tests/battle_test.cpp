@@ -62,5 +62,25 @@ int main(){
     CHECK(field.changeState(db,1,-1)&&!field.actors[1].battler.states.count(1));
     CHECK(field.changeMp(1,-999)&&field.actors[1].battler.mp==0);
     CHECK(!field.changeEquipment(db,1,0,999));
+    Database rules;rules.classes.push_back({1,"Fighter"});rules.actors.push_back({1,"Hero","","",1,1,99});
+    EnemyRecord target;target.id=1;target.name="Target";target.parameters={500,0,0,0,0,0,0,0};target.combat.hit=0;
+    rules.enemies.push_back(target);rules.troops.push_back({1,"Target",{{1,100,100,false}}});rules.elements.push_back({1,"Fire"});
+    SkillRecord fire;fire.id=1;fire.name="Fire";fire.elementId=1;fire.power=20;fire.effect=SkillEffect::MagicDamage;
+    rules.skills.push_back(fire);StateRecord poison;poison.id=1;poison.name="Poison";poison.minTurns=3;poison.maxTurns=3;rules.states.push_back(poison);
+    rules.enemies[0].combat.elements={{1,50}};rules.classes[0].combat.critical=100;
+    rules.skills[0].damage.stateId=1;validateDatabase(rules);
+    auto fighters=createParty(rules,{1});Battle critical(rules,fighters,1,42);
+    CHECK(critical.act(BattleAction::Skill,0,1)&&critical.enemies()[0].hp==440&&critical.enemies()[0].states.at(1)==2);
+    rules.enemies[0].combat.elements={{1,0}};rules.skills[0].damage.stateId=0;
+    auto immuneParty=createParty(rules,{1});Battle immune(rules,immuneParty,1,42);
+    CHECK(immune.act(BattleAction::Skill,0,1)&&immune.enemies()[0].hp==500);
+    rules.enemies[0].combat.evasion=100;auto evasiveParty=createParty(rules,{1});Battle evasive(rules,evasiveParty,1,42);
+    CHECK(evasive.act(BattleAction::Attack,0)&&evasive.enemies()[0].hp==500);
+    rules.enemies[0].combat.evasion=0;rules.skills[0].damage.success=0;
+    auto missParty=createParty(rules,{1});Battle miss(rules,missParty,1,42);
+    CHECK(miss.act(BattleAction::Skill,0,1)&&miss.enemies()[0].hp==500);
+    rules.skills[0].damage.success=100;rules.skills[0].damage.critical=false;rules.skills[0].damage.attackPercent=100;rules.enemies[0].combat.elements={{1,200}};
+    auto weakParty=createParty(rules,{1});Battle weak(rules,weakParty,1,42);
+    CHECK(weak.act(BattleAction::Skill,0,1)&&weak.enemies()[0].hp==440);
     std::cout<<"Battle tests passed\n";
 }

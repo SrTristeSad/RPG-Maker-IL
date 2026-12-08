@@ -60,6 +60,21 @@ void validateDatabase(const Database& db){
     validateRecords(db.actors);validateRecords(db.classes);validateRecords(db.items);
     validateRecords(db.skills);validateRecords(db.weapons);validateRecords(db.armors);
     validateRecords(db.enemies);validateRecords(db.troops);validateRecords(db.states);
+    const auto validateCombat=[&](const CombatTraits& traits){
+        if(!bounded(traits.hit,100)||!bounded(traits.evasion,100)||!bounded(traits.critical,100)||traits.elements.size()>maxRecordId)
+            throw std::invalid_argument("Invalid combat rates");
+        std::set<RecordId> seen;
+        for(const auto& rate:traits.elements)
+            if(!find(db.elements,rate.elementId)||!bounded(rate.percent,1000)||!seen.insert(rate.elementId).second)
+                throw std::invalid_argument("Invalid elemental rate");
+    };
+    for(const auto& klass:db.classes)validateCombat(klass.combat);
+    for(const auto& enemy:db.enemies)validateCombat(enemy.combat);
+    for(const auto& skill:db.skills){
+        const auto& v=skill.damage;
+        if(!bounded(v.attackPercent,1000)||!bounded(v.defensePercent,1000)||!bounded(v.variance,100)||!bounded(v.success,100)||
+           !bounded(v.stateChance,100)||(v.stateId&&!findState(db,v.stateId)))throw std::invalid_argument("Invalid skill combat settings");
+    }
     for(const auto& e:db.enemies){
         if(e.parameters[0]<1 || !std::all_of(e.parameters.begin(),e.parameters.end(),[](int n){return bounded(n,maxParameter);}) ||
            !bounded(e.exp,maxReward) || !bounded(e.gold,maxReward) || e.skills.size()>maxEnemySkills || e.drops.size()>maxEnemyDrops)

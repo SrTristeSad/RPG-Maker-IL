@@ -212,11 +212,19 @@ std::string encodeProject(const ProjectDocument& d) {
         common.push_back(Json{{"id",e.id},{"name",e.name},{"commands",std::move(commands)}});
     }
     root["commonEvents"]=std::move(common);
+    const auto encodeCombat=[](const CombatTraits& c){
+        Json rates=Json::array();for(const auto& rate:c.elements)rates.push_back(Json::array({rate.elementId,rate.percent}));
+        return Json{{"hit",c.hit},{"evasion",c.evasion},{"critical",c.critical},{"elements",std::move(rates)}};
+    };
+    const auto encodeDamage=[](const DamageSettings& d){
+        return Json{{"attackPercent",d.attackPercent},{"defensePercent",d.defensePercent},{"variance",d.variance},{"success",d.success},
+            {"critical",d.critical},{"stateId",d.stateId},{"stateChance",d.stateChance}};
+    };
     Json actors=Json::array(),classes=Json::array(),items=Json::array();
     for(const auto& a:d.database.actors)actors.push_back(Json{{"id",a.id},{"name",a.name},{"nickname",a.nickname},
         {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel},{"weaponId",a.weaponId},{"armorIds",a.armorIds}});
     for(const auto& c:d.database.classes){
-        Json row={{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth}};
+        Json row={{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth},{"combat",encodeCombat(c.combat)}};
         if(c.learnings){Json list=Json::array();for(const auto& l:*c.learnings)list.push_back(Json::array({l.level,l.skillId}));row["learnings"]=std::move(list);}
         classes.push_back(std::move(row));
     }
@@ -225,13 +233,13 @@ std::string encodeProject(const ProjectDocument& d) {
         {"recoverHP",item.recoverHP},{"recoverMP",item.recoverMP}});
     Json skills=Json::array(),weapons=Json::array(),armors=Json::array();
     for(const auto& s:d.database.skills)skills.push_back(Json{{"id",s.id},{"name",s.name},{"description",s.description},{"icon",s.icon},
-        {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)},{"elementId",s.elementId},{"animationId",s.animationId}});
+        {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)},{"elementId",s.elementId},{"animationId",s.animationId},{"damage",encodeDamage(s.damage)}});
     for(const auto& w:d.database.weapons)weapons.push_back(Json{{"id",w.id},{"name",w.name},{"description",w.description},{"icon",w.icon},{"price",w.price},{"bonus",w.bonus},{"typeId",w.typeId}});
     for(const auto& a:d.database.armors)armors.push_back(Json{{"id",a.id},{"name",a.name},{"description",a.description},{"icon",a.icon},{"price",a.price},{"bonus",a.bonus},{"slot",static_cast<int>(a.slot)},{"typeId",a.typeId}});
     Json enemies=Json::array(),troops=Json::array(),states=Json::array();
     for(const auto& e:d.database.enemies){
         Json drops=Json::array();for(const auto& drop:e.drops)drops.push_back(Json::array({static_cast<int>(drop.kind),drop.id,drop.denominator}));
-        enemies.push_back(Json{{"id",e.id},{"name",e.name},{"parameters",e.parameters},{"exp",e.exp},{"gold",e.gold},{"skills",e.skills},{"drops",std::move(drops)}});
+        enemies.push_back(Json{{"id",e.id},{"name",e.name},{"parameters",e.parameters},{"exp",e.exp},{"gold",e.gold},{"skills",e.skills},{"drops",std::move(drops)},{"combat",encodeCombat(e.combat)}});
     }
     for(const auto& troop:d.database.troops){
         Json members=Json::array();for(const auto& m:troop.members)members.push_back(Json::array({m.enemyId,m.x,m.y,m.hidden}));
@@ -435,6 +443,22 @@ ProjectDocument decodeProject(std::string_view text) {
             for(std::size_t i=0;i<values.size();++i)values[i]=static_cast<int>(integer(list.at(i),maxParameter));
             return values;
         };
+        const auto readCombat=[&](const Json& row){
+            CombatTraits c;if(!row.contains("combat"))return c;const auto& v=row.at("combat");
+            c.hit=number(v,"hit",100);c.evasion=number(v,"evasion",100);c.critical=number(v,"critical",100);
+            const auto& rates=v.at("elements");if(!rates.is_array()||rates.size()>maxRecordId)throw std::invalid_argument("Invalid element rates");
+            for(const auto& rate:rates){
+                if(!rate.is_array()||rate.size()!=2)throw std::invalid_argument("Invalid element rate");
+                c.elements.push_back({static_cast<RecordId>(integer(rate.at(0),maxRecordId)),static_cast<int>(integer(rate.at(1),1000))});
+            }
+            return c;
+        };
+        const auto readDamage=[&](const Json& row){
+            DamageSettings d;if(!row.contains("damage"))return d;const auto& v=row.at("damage");
+            d.attackPercent=number(v,"attackPercent",1000);d.defensePercent=number(v,"defensePercent",1000);
+            d.variance=number(v,"variance",100);d.success=number(v,"success",100);d.critical=v.at("critical").get<bool>();
+            d.stateId=id(v,"stateId");d.stateChance=number(v,"stateChance",100);return d;
+        };
         for(const auto& row:readList("actors")){
             ActorRecord actor{
             id(row,"id"),row.at("name").get<std::string>(),row.at("nickname").get<std::string>(),row.at("profile").get<std::string>(),
@@ -458,7 +482,7 @@ ProjectDocument decodeProject(std::string_view text) {
                     klass.learnings->push_back({static_cast<int>(integer(l.at(0),maxActorLevel)),static_cast<RecordId>(integer(l.at(1),maxRecordId))});
                 }
             }
-            result.database.classes.push_back(std::move(klass));
+            klass.combat=readCombat(row);result.database.classes.push_back(std::move(klass));
         }
         for(const auto& row:readList("items"))result.database.items.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
@@ -478,7 +502,7 @@ ProjectDocument decodeProject(std::string_view text) {
         if(db.contains("skills"))for(const auto& row:readList("skills"))result.database.skills.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),
             number(row,"mpCost",maxParameter),number(row,"tpCost",100),number(row,"power",maxParameter),
-            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3)),row.contains("elementId")?id(row,"elementId"):0u,row.contains("animationId")?id(row,"animationId"):0u});
+            static_cast<SkillScope>(number(row,"scope",4)),static_cast<SkillEffect>(number(row,"effect",3)),row.contains("elementId")?id(row,"elementId"):0u,row.contains("animationId")?id(row,"animationId"):0u,readDamage(row)});
         if(db.contains("weapons"))for(const auto& row:readList("weapons"))result.database.weapons.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row),row.contains("typeId")?id(row,"typeId"):0u});
         if(db.contains("armors"))for(const auto& row:readList("armors"))result.database.armors.push_back({
@@ -494,7 +518,7 @@ ProjectDocument decodeProject(std::string_view text) {
                 if(!drop.is_array()||drop.size()!=3)throw std::invalid_argument("Invalid enemy drop");
                 e.drops.push_back({static_cast<DropKind>(integer(drop.at(0),2)),static_cast<RecordId>(integer(drop.at(1),maxRecordId)),static_cast<int>(integer(drop.at(2),1000))});
             }
-            result.database.enemies.push_back(std::move(e));
+            e.combat=readCombat(row);result.database.enemies.push_back(std::move(e));
         }
         if(db.contains("troops"))for(const auto& row:readList("troops")){
             TroopRecord troop{id(row,"id"),row.at("name").get<std::string>()};

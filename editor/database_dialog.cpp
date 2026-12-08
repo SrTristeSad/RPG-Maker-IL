@@ -5,6 +5,8 @@
 #include <QImage>
 #include <QPixmap>
 #include <QTimer>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QTabWidget>
@@ -67,6 +69,38 @@ bool editActor(QWidget* parent,il::ActorRecord& a,const il::Database& db){
     a.name=utf8(name->text().trimmed());a.nickname=utf8(nick->text());a.profile=utf8(profile->toPlainText());
     a.classId=klass->currentData().toUInt();a.initialLevel=level->value();a.maxLevel=max->value();return true;
 }
+bool editCombatTraits(QWidget* parent,il::CombatTraits& traits,const il::Database& db){
+    QDialog dialog(parent);dialog.setWindowTitle("Combat Traits");dialog.resize(520,440);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* hit=number(0,100,traits.hit);auto* evade=number(0,100,traits.evasion);auto* crit=number(0,100,traits.critical);
+    form->addRow("Hit (%)",hit);form->addRow("Evasion (%)",evade);form->addRow("Critical (%)",crit);
+    layout->addWidget(new QLabel("Elemental damage received (0 immune, 100 normal, 200 double)"));
+    auto* table=new QTableWidget(static_cast<int>(db.elements.size()),2);table->setHorizontalHeaderLabels({"Element","Rate (%)"});table->horizontalHeader()->setStretchLastSection(true);
+    std::vector<QSpinBox*> rates;
+    for(std::size_t i=0;i<db.elements.size();++i){
+        const auto& element=db.elements[i];int rate=100;for(const auto& v:traits.elements)if(v.elementId==element.id)rate=v.percent;
+        auto* label=new QTableWidgetItem(str(element.name));label->setFlags(label->flags()&~Qt::ItemIsEditable);table->setItem(static_cast<int>(i),0,label);
+        auto* value=number(0,1000,rate);table->setCellWidget(static_cast<int>(i),1,value);rates.push_back(value);
+    }
+    layout->addWidget(table,1);
+    if(!acceptDialog(dialog,layout))return false;
+    traits.hit=hit->value();traits.evasion=evade->value();traits.critical=crit->value();traits.elements.clear();
+    for(std::size_t i=0;i<rates.size();++i)if(rates[i]->value()!=100)traits.elements.push_back({db.elements[i].id,rates[i]->value()});
+    return true;
+}
+bool editDamageSettings(QWidget* parent,il::DamageSettings& damage,const il::Database& db){
+    QDialog dialog(parent);dialog.setWindowTitle("Damage and Effects");
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* atk=number(0,1000,damage.attackPercent);auto* def=number(0,1000,damage.defensePercent);
+    auto* variance=number(0,100,damage.variance);auto* success=number(0,100,damage.success);auto* critical=new QCheckBox;critical->setChecked(damage.critical);
+    auto* state=new QComboBox;state->addItem("(None)",0u);for(const auto& s:db.states)state->addItem(str(s.name),static_cast<quint32>(s.id));
+    state->setCurrentIndex(state->findData(static_cast<quint32>(damage.stateId)));auto* chance=number(0,100,damage.stateChance);
+    form->addRow("Attack multiplier (%)",atk);form->addRow("Defense multiplier (%)",def);form->addRow("Variance (+/- %)",variance);
+    form->addRow("Success (%)",success);form->addRow("Allow critical",critical);form->addRow("Apply state",state);form->addRow("State chance (%)",chance);
+    layout->addWidget(new QLabel("Damage = attack * multiplier + power - defense * multiplier. Recovery uses power."));
+    if(!acceptDialog(dialog,layout))return false;
+    damage={atk->value(),def->value(),variance->value(),success->value(),critical->isChecked(),state->currentData().toUInt(),chance->value()};return true;
+}
 bool editClass(QWidget* parent,il::ClassRecord& c,const il::Database& db){
     QDialog dialog(parent);dialog.setWindowTitle("Class");dialog.resize(620,620);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
@@ -90,6 +124,8 @@ bool editClass(QWidget* parent,il::ClassRecord& c,const il::Database& db){
         QObject::connect(growth[i],&QSpinBox::valueChanged,&dialog,[&](int){refresh();});
     }
     QObject::connect(level,&QSpinBox::valueChanged,&dialog,[&](int){refresh();});refresh();
+    auto combat=c.combat;auto* combatButton=new QPushButton("Combat Traits...");layout->addWidget(combatButton);
+    QObject::connect(combatButton,&QPushButton::clicked,&dialog,[&]{editCombatTraits(&dialog,combat,db);});
     auto* legacy=new QCheckBox("All skills (legacy compatibility)");legacy->setChecked(!c.learnings);layout->addWidget(legacy);
     auto* list=new QListWidget;layout->addWidget(list);
     auto staged=c.learnings.value_or(std::vector<il::SkillLearning>{});
@@ -109,6 +145,7 @@ bool editClass(QWidget* parent,il::ClassRecord& c,const il::Database& db){
     QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0){staged.erase(staged.begin()+i);rebuild();}});
     rebuild();
     if(!acceptDialog(dialog,layout))return false;
+    c.combat=std::move(combat);
     if(legacy->isChecked())c.learnings.reset();else c.learnings=std::move(staged);
     c.name=utf8(name->text().trimmed());for(int i=0;i<8;++i){c.base[i]=base[i]->value();c.growth[i]=growth[i]->value();}return true;
 }
@@ -144,7 +181,10 @@ bool editSkill(QWidget* parent,il::SkillRecord& s,const il::Database& db){
     for(const auto& a:db.animations)animation->addItem(str(a.name),static_cast<quint32>(a.id));
     animation->setCurrentIndex(animation->findData(static_cast<quint32>(s.animationId)));
     form->addRow("Scope",scope);form->addRow("Effect",effect);form->addRow("Power",power);form->addRow("Element",element);form->addRow("Animation",animation);
+    auto damage=s.damage;auto* damageButton=new QPushButton("Damage and Effects...");form->addRow(damageButton);
+    QObject::connect(damageButton,&QPushButton::clicked,&dialog,[&]{editDamageSettings(&dialog,damage,db);});
     if(!acceptDialog(dialog,layout))return false;
+    s.damage=damage;
     s.name=utf8(name->text().trimmed());s.description=utf8(description->toPlainText());s.icon=icon->value();
     s.mpCost=mp->value();s.tpCost=tp->value();s.power=power->value();s.scope=static_cast<il::SkillScope>(scope->currentIndex());
     s.effect=static_cast<il::SkillEffect>(effect->currentIndex());s.elementId=element->currentData().toUInt();s.animationId=animation->currentData().toUInt();return true;
@@ -185,7 +225,8 @@ bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
     auto* name=new QLineEdit(str(enemy.name));name->setMaxLength(128);
     form->addRow("Name",name);auto fields=parameterFields(form,enemy.parameters,il::maxParameter,true);
     auto* exp=number(0,il::maxReward,enemy.exp);auto* gold=number(0,il::maxReward,enemy.gold);
-    form->addRow("EXP",exp);form->addRow("Gold",gold);tabs->addTab(basic,"General");
+    form->addRow("EXP",exp);form->addRow("Gold",gold);auto combat=enemy.combat;auto* combatButton=new QPushButton("Combat Traits...");form->addRow(combatButton);
+    QObject::connect(combatButton,&QPushButton::clicked,&dialog,[&]{editCombatTraits(&dialog,combat,db);});tabs->addTab(basic,"General");
     auto* actions=new QWidget;auto* actionLayout=new QVBoxLayout(actions);
     actionLayout->addWidget(new QLabel("Available skills (basic attack remains available)"));
     auto* skills=new QListWidget;actionLayout->addWidget(skills);
@@ -217,7 +258,7 @@ bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
     tabs->addTab(rewards,"Drops");
     if(!acceptDialog(dialog,layout))return false;
     enemy.name=utf8(name->text().trimmed());for(int i=0;i<8;++i)enemy.parameters[i]=fields[i]->value();
-    enemy.exp=exp->value();enemy.gold=gold->value();enemy.skills.clear();enemy.drops.clear();
+    enemy.combat=std::move(combat);enemy.exp=exp->value();enemy.gold=gold->value();enemy.skills.clear();enemy.drops.clear();
     for(int i=0;i<skills->count();++i)if(skills->item(i)->checkState()==Qt::Checked)enemy.skills.push_back(skills->item(i)->data(Qt::UserRole).toUInt());
     for(int i=0;i<3;++i)if(kind[i]->currentIndex()!=0)enemy.drops.push_back({static_cast<il::DropKind>(kind[i]->currentIndex()-1),record[i]->currentData().toUInt(),chance[i]->value()});
     return true;

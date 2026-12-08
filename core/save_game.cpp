@@ -127,6 +127,7 @@ SaveGame decodeSave(const ProjectDocument& doc,std::string_view text){
         for(int i=0;i<4;++i)a.armorIds[i]=static_cast<RecordId>(integer(armor.at(i),0,maxRecordId));
         auto equipped=*def;equipped.weaponId=a.weaponId;equipped.armorIds=a.armorIds;
         a.battler.parameters=actorParameters(doc.database,equipped,a.level);
+        a.battler.combat=findClass(doc.database,def->classId)->combat;
         a.battler.hp=static_cast<int>(integer(row.at("hp"),0,a.battler.parameters[0]));a.battler.mp=static_cast<int>(integer(row.at("mp"),0,a.battler.parameters[1]));a.battler.tp=static_cast<int>(integer(row.at("tp"),0,100));
         const auto& states=row.at("states");if(!states.is_array()||states.size()>maxRecordId)throw std::invalid_argument("Invalid states");
         for(const auto& entry:states){tuple(entry,2);if(!a.battler.states.emplace(record(entry.at(0)),static_cast<int>(integer(entry.at(1),1,999))).second)throw std::invalid_argument("Duplicate state");}

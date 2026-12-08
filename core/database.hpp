@@ -19,12 +19,24 @@ struct ActorRecord {
     std::array<RecordId,4> armorIds{}; // shield, head, body, accessory
 };
 struct SkillLearning {int level=1;RecordId skillId=0;};
+struct ElementRate {RecordId elementId=0;int percent=100;};
+struct CombatTraits {
+    int hit=100,evasion=0,critical=0;
+    std::vector<ElementRate> elements;
+};
+struct DamageSettings {
+    int attackPercent=200,defensePercent=100,variance=0,success=100;
+    bool critical=true;
+    RecordId stateId=0;
+    int stateChance=100;
+};
 struct ClassRecord {
     RecordId id=0;
     std::string name;
     Parameters base{100,20,10,10,10,10,10,10};
     Parameters growth{20,4,2,2,2,2,2,2};
     std::optional<std::vector<SkillLearning>> learnings{}; // absent = legacy all skills
+    CombatTraits combat;
 };
 enum class ItemScope { None, OneAlly, AllAllies };
 struct ItemRecord {
@@ -45,6 +57,7 @@ struct SkillRecord {
     SkillEffect effect=SkillEffect::PhysicalDamage;
     RecordId elementId=0;
     RecordId animationId=0;
+    DamageSettings damage;
 };
 struct WeaponRecord {
     RecordId id=0;
@@ -75,6 +88,7 @@ struct EnemyRecord {
     int exp=0,gold=0;
     std::vector<RecordId> skills;
     std::vector<EnemyDrop> drops;
+    CombatTraits combat;
 };
 struct TroopMember {
     RecordId enemyId=0;

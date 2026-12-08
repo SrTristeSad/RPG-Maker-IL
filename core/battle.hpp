@@ -12,6 +12,7 @@ struct Battler {
     int hp=0,mp=0,tp=0;
     bool guarding=false;
     std::map<RecordId,int> states;
+    CombatTraits combat;
     bool alive() const noexcept {return hp>0;}
 };
 struct PartyActor {
@@ -70,7 +71,8 @@ private:
     int round_=1;
     std::string log_;
     bool cannotAct(const Battler& b) const;
-    void attack(Battler& source,Battler& target,int power,bool magical);
+    bool attack(Battler& source,Battler& target,int power,bool magical,RecordId element=0,const DamageSettings& settings=DamageSettings{});
+    bool roll(int percent);
     bool skill(Battler& source,const SkillRecord& skill,const std::vector<Battler*>& allies,const std::vector<Battler*>& opponents,std::size_t target);
     void enemyTurn();
     void nextActor();

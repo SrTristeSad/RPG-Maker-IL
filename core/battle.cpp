@@ -8,7 +8,7 @@ namespace {
 constexpr long long maxMoney=999999999;
 constexpr long long maxExp=999999999;
 int bounded(long long n,int upper){return static_cast<int>(std::clamp(n,0LL,static_cast<long long>(upper)));}
-Battler makeBattler(RecordId id,const std::string& name,Parameters p){return {id,name,p,p[0],p[1]};}
+Battler makeBattler(RecordId id,const std::string& name,Parameters p,const CombatTraits& combat){Battler b{id,name,p,p[0],p[1]};b.combat=combat;return b;}
 std::vector<Battler*> partyTargets(Party& party){
     std::vector<Battler*> result;for(auto& a:party.actors)result.push_back(&a.battler);return result;
 }
@@ -175,7 +175,7 @@ Party createParty(const Database& db,const std::vector<RecordId>& ids){
         const auto* def=findActor(db,id);
         if(!def || !seen.insert(id).second)throw std::invalid_argument("Invalid party member");
         const int level=def->initialLevel;
-        party.actors.push_back({makeBattler(id,def->name,actorParameters(db,*def,level)),level,100LL*(level-1)*(level-1),def->weaponId,def->armorIds});
+        party.actors.push_back({makeBattler(id,def->name,actorParameters(db,*def,level),findClass(db,def->classId)->combat),level,100LL*(level-1)*(level-1),def->weaponId,def->armorIds});
     }
     return party;
 }
@@ -197,7 +197,7 @@ Battle::Battle(const Database& db,Party& party,RecordId troopId,std::uint32_t se
         if(member.hidden)continue; // reveal command is not implemented
         const auto* enemy=findEnemy(db,member.enemyId);
         if(!enemy)throw std::invalid_argument("Missing enemy");
-        members_.push_back(member);enemies_.push_back(makeBattler(enemy->id,enemy->name,enemy->parameters));
+        members_.push_back(member);enemies_.push_back(makeBattler(enemy->id,enemy->name,enemy->parameters,enemy->combat));
     }
     if(enemies_.empty())throw std::invalid_argument("Troop has no visible enemies");
     for(auto& a:party_.actors)a.battler.guarding=false;
@@ -208,14 +208,29 @@ bool Battle::cannotAct(const Battler& b) const{
     for(const auto& entry:b.states)if(const auto* s=findState(db_,entry.first);s && s->restriction==StateRestriction::CannotAct)return true;
     return false;
 }
-void Battle::attack(Battler& source,Battler& target,int power,bool magical){
+bool Battle::roll(int percent){
+    if(percent<=0)return false;if(percent>=100)return true;
+    return std::uniform_int_distribution<int>(1,100)(rng_)<=percent;
+}
+bool Battle::attack(Battler& source,Battler& target,int power,bool magical,RecordId element,const DamageSettings& settings){
+    if(!roll(settings.success)||!roll(source.combat.hit)||roll(target.combat.evasion)){
+        log_=source.name+" misses "+target.name;return false;
+    }
     const auto a=effectiveParameters(db_,source),b=effectiveParameters(db_,target);
     const auto offense=a[magical?4:2],defense=b[magical?5:3];
-    long long damage=std::max(1LL,static_cast<long long>(offense)*2+power-defense);
-    if(target.guarding)damage=std::max(1LL,damage/2);
-    const int actual=static_cast<int>(std::min(damage,static_cast<long long>(target.hp)));
+    long long damage=std::max(1LL,static_cast<long long>(offense)*settings.attackPercent/100+power-static_cast<long long>(defense)*settings.defensePercent/100);
+    if(element)for(const auto& rate:target.combat.elements)if(rate.elementId==element){damage=damage*rate.percent/100;break;}
+    const bool critical=settings.critical&&roll(source.combat.critical);
+    if(critical)damage*=3;
+    if(settings.variance>0 && damage>0){
+        const auto range=damage*settings.variance/100;
+        damage+=std::uniform_int_distribution<long long>(-range,range)(rng_);
+    }
+    if(target.guarding && damage>0)damage=std::max(1LL,damage/2);
+    const int actual=static_cast<int>(std::clamp(damage,0LL,static_cast<long long>(target.hp)));
     target.hp-=actual;source.tp=std::min(100,source.tp+5);
-    log_=source.name+" hits "+target.name+" for "+std::to_string(actual);
+    log_=source.name+(critical?" critically hits ":" hits ")+target.name+" for "+std::to_string(actual);
+    return true;
 }
 bool Battle::skill(Battler& source,const SkillRecord& s,const std::vector<Battler*>& allies,const std::vector<Battler*>& opponents,std::size_t target){
     if(source.mp<s.mpCost || source.tp<s.tpCost)return false;
@@ -231,11 +246,20 @@ bool Battle::skill(Battler& source,const SkillRecord& s,const std::vector<Battle
     }
     if(selected.empty())return false;
     source.mp-=s.mpCost;source.tp-=s.tpCost;
+    std::string report=source.name+" uses "+s.name;
     for(auto* b:selected){
-        if(damage)attack(source,*b,s.power,s.effect==SkillEffect::MagicDamage);
-        else recover(*b,s.effect==SkillEffect::RecoverHP?s.power:0,s.effect==SkillEffect::RecoverMP?s.power:0);
+        bool hit=false;
+        if(damage){hit=attack(source,*b,s.power,s.effect==SkillEffect::MagicDamage,s.elementId,s.damage);report+="; "+log_;}
+        else if((hit=roll(s.damage.success)))recover(*b,s.effect==SkillEffect::RecoverHP?s.power:0,s.effect==SkillEffect::RecoverMP?s.power:0);
+        else report+="; misses "+b->name;
+        if(hit && b->alive() && s.damage.stateId && roll(s.damage.stateChance)){
+            if(const auto* state=findState(db_,s.damage.stateId);state && state->maxTurns>0){
+                const int turns=std::uniform_int_distribution<int>(std::max(1,state->minTurns),state->maxTurns)(rng_);
+                applyState(db_,*b,state->id,turns);
+            }
+        }
     }
-    log_=source.name+" uses "+s.name;return true;
+    log_=std::move(report);return true;
 }
 bool Battle::act(BattleAction action,std::size_t target,RecordId id){
     if(result_!=BattleResult::Ongoing || actorTurn_>=party_.actors.size())return false;
