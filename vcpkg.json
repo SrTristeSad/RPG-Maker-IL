@@ -4,6 +4,13 @@
   "dependencies": [
     "sdl3",
     "lua",
-    "nlohmann-json"
+    "nlohmann-json",
+    {
+      "name": "sdl3-image",
+      "features": [
+        "png"
+      ],
+      "default-features": false
+    }
   ]
 }

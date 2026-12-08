@@ -1,0 +1,25 @@
+#pragma once
+#include "tile_properties.hpp"
+#include <optional>
+namespace il {
+struct Cell {int x,y;};
+std::optional<Cell> findSpawn(const MapGrid& map,const TileProperties& properties);
+class Player {
+public:
+    explicit Player(Cell start):cell_(start),previous_(start){}
+    Cell cell() const noexcept {return cell_;}
+    Direction facing() const noexcept {return facing_;}
+    bool moving() const noexcept {return elapsed_<stepTime;}
+    float visualX() const noexcept;
+    float visualY() const noexcept;
+    bool step(const MapGrid& map,const TileProperties& properties,Direction d);
+    void update(float seconds) noexcept;
+private:
+    static constexpr float stepTime=0.16f;
+    Cell cell_,previous_;
+    Direction facing_=Direction::Down;
+    float elapsed_=stepTime;
+};
+struct Camera {float x,y;};
+Camera followCamera(float x,float y,int width,int height,int tileSize,int viewWidth,int viewHeight) noexcept;
+}

@@ -483,13 +483,14 @@ private:
     }
 
     void startRuntime() {
+        if (!document_ || !saveProject(false)) return;
 #ifdef Q_OS_WIN
         const QString name=QStringLiteral("il_runtime.exe");
 #else
         const QString name=QStringLiteral("il_runtime");
 #endif
         const auto path=QDir(QCoreApplication::applicationDirPath()).filePath(name);
-        if (!QProcess::startDetached(path,QStringList{}))
+        if (!QProcess::startDetached(path,QStringList{path_,QString::number(selectedMap_)}))
             QMessageBox::critical(this,QStringLiteral("Runtime"),QStringLiteral("Unable to start the independent runtime."));
     }
 };
