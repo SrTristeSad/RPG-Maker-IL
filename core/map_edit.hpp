@@ -4,6 +4,9 @@
 #include <vector>
 
 namespace il {
+// Inclusive tile bounds; tests cell centers against the ellipse.
+bool ellipseContains(int x,int y,int x1,int y1,int x2,int y2) noexcept;
+
 struct TileEdit {
     int x, y, layer;
     TileId value;
@@ -16,6 +19,7 @@ public:
     const MapGrid& grid() const noexcept { return grid_; }
     bool apply(const std::vector<TileEdit>& edits);
     bool rectangle(int x1, int y1, int x2, int y2, int layer, TileId value);
+    bool ellipse(int x1, int y1, int x2, int y2, int layer, TileId value);
     bool flood(int x, int y, int layer, TileId value);
     bool undo();
     bool redo();

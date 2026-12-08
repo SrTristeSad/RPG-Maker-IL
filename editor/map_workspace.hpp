@@ -30,4 +30,5 @@ private:
     int layer_=0;
     il::TileId brush_=1;
     void selectBrush(il::TileId id);
+    void pickBrush(il::TileId id);
 };

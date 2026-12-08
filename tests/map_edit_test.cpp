@@ -38,5 +38,23 @@ int main() {
     CHECK(large.grid().tile(255,255,3)==42);
     CHECK(large.grid().tile(255,255,2)==0);
     CHECK(large.undo() && large.grid().tile(255,255,3)==0);
+    il::MapEdit shapes(il::MapGrid(7,7));
+    CHECK(shapes.ellipse(5,5,1,1,2,11));
+    CHECK(shapes.grid().tile(3,1,2)==11 && shapes.grid().tile(3,5,2)==11);
+    CHECK(shapes.grid().tile(1,1,2)==0 && shapes.grid().tile(5,5,2)==0);
+    CHECK(shapes.grid().tile(3,3,2)==11 && shapes.grid().tile(3,3,1)==0);
+    CHECK(!shapes.ellipse(1,1,5,5,2,11));
+    CHECK(shapes.undo() && shapes.grid().tile(3,3,2)==0);
+    CHECK(shapes.redo() && shapes.grid().tile(3,3,2)==11);
+    CHECK(shapes.ellipse(0,0,0,6,0,8));
+    for (int y=0;y<7;++y) CHECK(shapes.grid().tile(0,y,0)==8);
+    CHECK(shapes.ellipse(6,6,6,6,0,9) && shapes.grid().tile(6,6,0)==9);
+    caught=false;
+    try { shapes.ellipse(-1,0,3,3,0,15); }
+    catch (const std::out_of_range&) { caught=true; }
+    CHECK(caught && shapes.grid().tile(1,1,0)==0);
+    CHECK(il::ellipseContains(0,0,0,0,0,0));
+    CHECK(il::ellipseContains(127,127,0,0,255,255));
+    CHECK(!il::ellipseContains(0,0,0,0,255,255));
     std::cout << "Map edit tests passed\n";
 }

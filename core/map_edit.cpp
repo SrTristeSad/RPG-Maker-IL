@@ -1,11 +1,23 @@
 #include "map_edit.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
 
 namespace il {
+bool ellipseContains(int x,int y,int x1,int y1,int x2,int y2) noexcept {
+    if (x1>x2) std::swap(x1,x2);
+    if (y1>y2) std::swap(y1,y2);
+    if (x<x1 || x>x2 || y<y1 || y>y2) return false;
+    const auto w=static_cast<std::int64_t>(x2)-x1+1;
+    const auto h=static_cast<std::int64_t>(y2)-y1+1;
+    if (w>MapGrid::maxDimension || h>MapGrid::maxDimension) return false;
+    const auto dx=2*(static_cast<std::int64_t>(x)-x1)+1-w;
+    const auto dy=2*(static_cast<std::int64_t>(y)-y1)+1-h;
+    return dx*dx*h*h + dy*dy*w*w <= w*w*h*h;
+}
 MapEdit::MapEdit(MapGrid grid, std::size_t historyLimit)
     : grid_(std::move(grid)), limit_(historyLimit) {
     if (limit_ == 0 || limit_ > 1024)
@@ -68,6 +80,19 @@ bool MapEdit::rectangle(int x1,int y1,int x2,int y2,int layer,TileId value) {
     edits.reserve(static_cast<std::size_t>(x2-x1+1)*(y2-y1+1));
     for (int y=y1;y<=y2;++y)
         for (int x=x1;x<=x2;++x) edits.push_back({x,y,layer,value});
+    return apply(edits);
+}
+
+bool MapEdit::ellipse(int x1,int y1,int x2,int y2,int layer,TileId value) {
+    if (!grid_.contains(x1,y1,layer) || !grid_.contains(x2,y2,layer))
+        throw std::out_of_range("Invalid ellipse");
+    if (x1>x2) std::swap(x1,x2);
+    if (y1>y2) std::swap(y1,y2);
+    std::vector<TileEdit> edits;
+    edits.reserve(static_cast<std::size_t>(x2-x1+1)*(y2-y1+1));
+    for (int y=y1;y<=y2;++y)
+        for (int x=x1;x<=x2;++x)
+            if (ellipseContains(x,y,x1,y1,x2,y2)) edits.push_back({x,y,layer,value});
     return apply(edits);
 }
 
