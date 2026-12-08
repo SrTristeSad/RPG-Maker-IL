@@ -97,7 +97,7 @@ void drawTile(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,int x,int
     // Diagnostic color for unavailable graphics; no proprietary assets.
     solid(r,dest,static_cast<Uint8>(70+(id*47u)%130),static_cast<Uint8>(70+(id*79u)%130),static_cast<Uint8>(70+(id*23u)%130));
 }
-void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes) {
+void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes,const std::map<const il::EventPage*,TexturePtr>& npcTextures) {
     auto camera=player?il::followCamera(player->visualX(),player->visualY(),map.width(),map.height(),tileSize,viewW,viewH):il::Camera{0,0};
     camera.x=std::floor(camera.x);camera.y=std::floor(camera.y);
     require(SDL_SetRenderDrawColor(r,24,28,32,255));require(SDL_RenderClear(r));
@@ -116,11 +116,19 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
                 }
             }
         }
-        if(pass==0)for(const auto& e:events)if(e.map==mapId && il::eventSolid(e,sequence.state)){
-            const float x=e.cell.x*48-camera.x,y=e.cell.y*48-camera.y;
-            solid(r,{x+12,y+16,24,28},80,145,180);solid(r,{x+15,y+3,18,18},220,184,145);
+        if(pass==0)for(const auto& e:events)if(e.map==mapId && il::eventVisible(e,sequence.state)){
+            const float x=routes.visualX(e)*48-camera.x,y=routes.visualY(e)*48-camera.y;
             const auto dir=routes.facing(e.id);
-            if(dir!=il::Direction::Up)solid(r,{x+(dir==il::Direction::Left?17:dir==il::Direction::Right?28:22),y+10,3,3},40,40,40);
+            const auto* page=il::activePage(e,sequence.state);
+            const auto texture=npcTextures.find(page);
+            if(texture!=npcTextures.end()){
+                const auto frame=il::characterFrame(il::characterSheetSize(page->spritePng),dir,routes.animationColumn(e.id));
+                texturePart(r,texture->second.get(),{frame.x,frame.y,frame.width,frame.height},
+                    {x+24-frame.width/2.0f,y+48-frame.height,static_cast<float>(frame.width),static_cast<float>(frame.height)});
+            }else if(il::eventSolid(e,sequence.state)){
+                solid(r,{x+12,y+16,24,28},80,145,180);solid(r,{x+15,y+3,18,18},220,184,145);
+                if(dir!=il::Direction::Up)solid(r,{x+(dir==il::Direction::Left?17:dir==il::Direction::Right?28:22),y+10,3,3},40,40,40);
+            }
         }
         if(pass==0 && player){
             const float x=player->visualX()*48-camera.x,y=player->visualY()*48-camera.y;
@@ -191,6 +199,7 @@ il::ProjectDocument sampleProject(){
     il::EventPage guide=il::legacyPage(d.events[0]);
     guide.commands.push_back({il::CommandKind::Switch,"",{},1,1});
     il::EventPage second;second.switchId=1;second.commands.push_back({il::CommandKind::Text,"Welcome again!"});
+    guide.spritePng=d.characterPng;second.spritePng=d.characterPng;
     d.events[0].pages={guide,second};
     d.events[0].message.clear();
     return d;
@@ -229,6 +238,9 @@ int main(int argc,char** argv){
         Textures textures;textures.load(renderer.get(),document.sheets);
         auto character=loadCharacter(renderer.get(),document.characterPng);
         const auto characterSize=document.characterPng.empty()?il::SheetSize{}:il::characterSheetSize(document.characterPng);
+        std::map<const il::EventPage*,TexturePtr> npcTextures;
+        for(const auto& event:document.events)for(const auto& page:event.pages)
+            if(!page.spritePng.empty())npcTextures.emplace(&page,loadCharacter(renderer.get(),page.spritePng));
         std::optional<il::Player> player;
         if(document.playerStart && document.playerStart->map==mapId) {
             const auto cell=document.playerStart->cell;
@@ -319,12 +331,12 @@ int main(int argc,char** argv){
                         const auto next=il::adjacentCell(player->cell(),*dir);
                         if(il::eventBlocks(document.events,mapId,next,sequence.state)){
                             if(const auto* e=il::eventAt(document.events,mapId,next);e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
-                        }else player->step(*map,document.properties,*dir);
+                        }else if(!routes.occupiesPrevious(document.events,mapId,next,sequence.state))player->step(*map,document.properties,*dir);
                     }
                 }
             }
             last=now;
-            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence,routes);
+            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence,routes,npcTextures);
             if(!smoke)SDL_Delay(16);
         }while(running && !smoke);
         return 0;

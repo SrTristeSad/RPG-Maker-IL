@@ -16,6 +16,10 @@
 #include <limits>
 #include <stdexcept>
 #include <QLabel>
+#include <QFileDialog>
+#include <QFile>
+#include <QImage>
+#include <QPixmap>
 namespace {
 QString str(const std::string& s){return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size()));}
 QString commandLabel(const il::EventCommand& c){
@@ -77,7 +81,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
 }
 bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>& maps){
     auto staged=page;
-    QDialog dialog(parent);dialog.setWindowTitle("Event Page");dialog.resize(640,500);
+    QDialog dialog(parent);dialog.setWindowTitle("Event Page");dialog.resize(680,720);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
     auto* trigger=new QComboBox;trigger->addItems({"Action Button","Player Touch","Autorun","Parallel"});trigger->setCurrentIndex(static_cast<int>(page.trigger));
     auto* solid=new QCheckBox("Block movement");solid->setChecked(page.solid);
@@ -87,6 +91,35 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     sw->setValue(page.switchId);var->setValue(page.variableId);minimum->setValue(page.variableMin);
     form->addRow("Trigger",trigger);form->addRow("Collision",solid);form->addRow("Switch ON (0=none)",sw);
     form->addRow("Self Switch ON",local);form->addRow("Variable ID (0=none)",var);form->addRow("Variable >= ",minimum);
+    auto* movement=new QComboBox;movement->addItems({"Fixed / Custom Route","Random","Approach Player"});
+    movement->setCurrentIndex(static_cast<int>(page.movement));
+    form->addRow("Movement type",movement);
+    auto* spriteRow=new QHBoxLayout;auto* preview=new QLabel;preview->setFixedSize(48,48);
+    auto* import=new QPushButton("Import NPC PNG");auto* clear=new QPushButton("Clear");
+    spriteRow->addWidget(preview);spriteRow->addWidget(import);spriteRow->addWidget(clear);
+    auto* spriteWidget=new QWidget;spriteWidget->setLayout(spriteRow);form->addRow("Graphic (3 x 4)",spriteWidget);
+    auto updateSprite=[&]{
+        if(staged.spritePng.empty()){preview->clear();preview->setText("None");return;}
+        const auto image=QImage::fromData(reinterpret_cast<const uchar*>(staged.spritePng.data()),static_cast<qsizetype>(staged.spritePng.size()),"PNG");
+        if(image.isNull()){preview->setText("Invalid");return;}
+        preview->setPixmap(QPixmap::fromImage(image.copy(image.width()/3,0,image.width()/3,image.height()/4)).scaled(48,48,Qt::KeepAspectRatio,Qt::FastTransformation));
+    };
+    QObject::connect(import,&QPushButton::clicked,&dialog,[&]{
+        const auto path=QFileDialog::getOpenFileName(&dialog,"NPC graphic",{},"PNG (*.png)");if(path.isEmpty())return;
+        try{
+            QFile file(path);
+            if(!file.open(QIODevice::ReadOnly)||file.size()>static_cast<qint64>(il::maxNpcSpriteBytes))throw std::invalid_argument("Cannot read PNG or file too large");
+            const auto bytes=file.read(static_cast<qint64>(il::maxNpcSpriteBytes)+1);
+            if(!file.atEnd() || file.error()!=QFileDevice::NoError)throw std::invalid_argument("Cannot read full PNG");
+            std::string png(bytes.constData(),static_cast<std::size_t>(bytes.size()));
+            const auto size=il::characterSheetSize(png);
+            const auto image=QImage::fromData(bytes,"PNG");
+            if(image.isNull()||image.width()!=size.width||image.height()!=size.height)throw std::invalid_argument("Invalid PNG");
+            staged.spritePng=std::move(png);updateSprite();
+        }catch(const std::exception& ex){QMessageBox::warning(&dialog,"NPC graphic",QString::fromUtf8(ex.what()));}
+    });
+    QObject::connect(clear,&QPushButton::clicked,&dialog,[&]{staged.spritePng.clear();updateSprite();});
+    updateSprite();
     auto* route=new QLineEdit(str(page.route));route->setMaxLength(128);
     route->setPlaceholderText("Example: RRDDLLUU (D/L/R/U)");
     auto* interval=new QSpinBox;interval->setRange(160,60000);interval->setValue(page.routeInterval);
@@ -113,6 +146,7 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;
     staged.trigger=static_cast<il::EventTrigger>(trigger->currentIndex());staged.solid=solid->isChecked();
+    staged.movement=static_cast<il::NpcMovement>(movement->currentIndex());
     staged.route=route->text().trimmed().toUpper().toUtf8().toStdString();
     staged.routeInterval=interval->value();staged.repeatRoute=repeat->isChecked();staged.skipBlocked=skip->isChecked();
     staged.selfSwitch=local->currentIndex();staged.switchId=sw->value();staged.variableId=var->value();staged.variableMin=minimum->value();

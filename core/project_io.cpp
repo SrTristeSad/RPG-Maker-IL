@@ -188,7 +188,8 @@ std::string encodeProject(const ProjectDocument& d) {
                     commands.push_back(std::move(item));
                 }
                 pages.push_back(Json{{"trigger",static_cast<int>(page.trigger)},{"solid",page.solid},{"switch",page.switchId},
-                    {"variable",page.variableId},{"minimum",page.variableMin},{"selfSwitch",page.selfSwitch},{"route",page.route},{"routeInterval",page.routeInterval},{"repeatRoute",page.repeatRoute},{"skipBlocked",page.skipBlocked},{"commands",std::move(commands)}});
+                    {"variable",page.variableId},{"minimum",page.variableMin},{"selfSwitch",page.selfSwitch},{"route",page.route},{"routeInterval",page.routeInterval},{"repeatRoute",page.repeatRoute},{"skipBlocked",page.skipBlocked},{"movement",static_cast<int>(page.movement)},{"commands",std::move(commands)}});
+                if(!page.spritePng.empty())pages.back()["spritePng"]=toHex(page.spritePng);
             }
             record["pages"]=std::move(pages);
         }
@@ -363,6 +364,8 @@ ProjectDocument decodeProject(std::string_view text) {
                     if(p.contains("routeInterval"))page.routeInterval=static_cast<int>(integer(p.at("routeInterval"),60000));
                     if(p.contains("repeatRoute"))page.repeatRoute=p.at("repeatRoute").get<bool>();
                     if(p.contains("skipBlocked"))page.skipBlocked=p.at("skipBlocked").get<bool>();
+                    if(p.contains("movement"))page.movement=static_cast<NpcMovement>(integer(p.at("movement"),2));
+                    if(p.contains("spritePng"))page.spritePng=fromHex(p.at("spritePng").get_ref<const std::string&>());
                     page.commands=readCommands(p.at("commands"));
                     event.pages.push_back(std::move(page));
                 }

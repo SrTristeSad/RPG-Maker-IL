@@ -1,6 +1,7 @@
 #pragma once
 #include "events.hpp"
 #include <map>
+#include <random>
 namespace il {
 // Cooperative scheduler: one bounded command list per active page per tick.
 // The foreground state must outlive this scheduler.
@@ -26,13 +27,21 @@ public:
               const TileProperties& properties,const GameState& state,
               std::optional<Cell> player,int elapsedMs,bool paused);
     Direction facing(EventId event) const noexcept;
+    float visualX(const MapEvent& event) const noexcept;
+    float visualY(const MapEvent& event) const noexcept;
+    int animationColumn(EventId event) const noexcept;
+    bool occupiesPrevious(const std::vector<MapEvent>& events,MapId map,Cell cell,const GameState& state) const noexcept;
 private:
     struct Progress {
         const EventPage* page=nullptr;
         std::size_t index=0;
         int elapsed=0;
         Direction direction=Direction::Down;
+        Cell from{};
+        int motionMs=160;
     };
     std::map<EventId,Progress> progress_;
+    std::mt19937 random_{0x494c};
+    static constexpr int motionDuration=160;
 };
 }

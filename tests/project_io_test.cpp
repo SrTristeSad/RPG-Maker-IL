@@ -62,7 +62,7 @@ int main() {
     doc.events.push_back({1,2,{1,1},"NPC",il::EventTrigger::Action,true,"Hello",il::PlayerStart{1,{0,0}}});
     il::EventPage page=il::legacyPage(doc.events[0]);
     page.selfSwitch=2;
-    page.route="RDLU";page.routeInterval=400;page.repeatRoute=false;page.skipBlocked=true;
+    page.movement=il::NpcMovement::Approach;page.route="RDLU";page.routeInterval=400;page.repeatRoute=false;page.skipBlocked=true;
     page.switchId=3;page.variableId=2;page.variableMin=-10;
     page.commands.push_back({il::CommandKind::AddVariable,"",{},2,-5});
     page.commands.push_back({il::CommandKind::Wait,"",{},1,100});
@@ -91,7 +91,7 @@ int main() {
     CHECK(decoded.database.items.size()==1 && decoded.database.items[0].recoverHP==100 && decoded.database.items[0].price==50);
     CHECK(decoded.commonEvents[0].commands.back().kind==il::CommandKind::Script && decoded.commonEvents[0].commands.back().text=="game.set_switch(1,true)");
     CHECK(decoded.commonEvents.size()==1 && decoded.commonEvents[0].name=="Shared" && decoded.commonEvents[0].commands[0].value==2);
-    CHECK(decoded.events[0].pages[0].route=="RDLU" && decoded.events[0].pages[0].routeInterval==400 && !decoded.events[0].pages[0].repeatRoute && decoded.events[0].pages[0].skipBlocked);
+    CHECK(decoded.events[0].pages[0].movement==il::NpcMovement::Approach && decoded.events[0].pages[0].route=="RDLU" && decoded.events[0].pages[0].routeInterval==400 && !decoded.events[0].pages[0].repeatRoute && decoded.events[0].pages[0].skipBlocked);
     CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands.back().kind==il::CommandKind::CallCommon && decoded.events[0].pages[0].commands[2].value==-5);
     CHECK(decoded.events.size()==1 && decoded.events[0].message=="Hello" && decoded.events[0].transfer && decoded.events[0].transfer->map==1);
     CHECK(decoded.playerStart && decoded.playerStart->map==2 && decoded.playerStart->cell.x==2 && decoded.playerStart->cell.y==3);

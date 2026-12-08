@@ -39,5 +39,23 @@ int main(){
     bool rejected=false;try{validateEvents(bad,maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     bad=events;bad[1].pages[0].route="Q";
     rejected=false;try{validateEvents(bad,maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    MapEvent chaser{3,1,{0,4},"Chaser"};
+    EventPage chase;chase.movement=NpcMovement::Approach;chase.routeInterval=160;chaser.pages={chase};
+    std::vector<MapEvent> actors{chaser};NpcRoutes smooth;
+    smooth.tick(actors,1,grid,properties,state,Cell{3,4},160,false);
+    CHECK(actors[0].cell.x==1 && smooth.visualX(actors[0])==0 && smooth.animationColumn(3)==0);
+    CHECK(smooth.occupiesPrevious(actors,1,{0,4},state));
+    smooth.tick(actors,1,grid,properties,state,Cell{3,4},80,true);
+    CHECK(smooth.visualX(actors[0])==0.5f && smooth.animationColumn(3)==2);
+    smooth.tick(actors,1,grid,properties,state,Cell{3,4},80,true);
+    CHECK(smooth.visualX(actors[0])==1 && smooth.animationColumn(3)==1);
+    CHECK(!smooth.occupiesPrevious(actors,1,{0,4},state));
+    smooth.tick(actors,1,grid,properties,state,Cell{3,4},160,false);
+    CHECK(actors[0].cell.x==2);
+    smooth.tick(actors,1,grid,properties,state,Cell{3,4},160,false);
+    CHECK(actors[0].cell.x==2 && actors[0].cell.y==4);
+    actors[0].pages[0].movement=NpcMovement::Random;
+    smooth.tick(actors,1,grid,properties,state,{},160,false);
+    CHECK(actors[0].cell.x!=2 || actors[0].cell.y!=4);
     std::cout<<"Parallel and route tests passed\n";
 }

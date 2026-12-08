@@ -32,7 +32,7 @@ bool GameState::selfSwitch(EventId event,int index) const noexcept {
     return index>=1 && index<=4 && it!=selfSwitches.end() && it->second[index-1];
 }
 bool validRoute(const EventPage& p) noexcept {
-    return p.route.size()<=128 && p.routeInterval>=160 && p.routeInterval<=60000 &&
+    return static_cast<int>(p.movement)>=0 && static_cast<int>(p.movement)<=2 && p.route.size()<=128 && p.routeInterval>=160 && p.routeInterval<=60000 &&
         std::all_of(p.route.begin(),p.route.end(),[](char c){return c=='D'||c=='L'||c=='R'||c=='U';});
 }
 namespace {
@@ -87,7 +87,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
     }
     std::set<EventId> ids;
     std::set<std::tuple<MapId,int,int>> locations;
-    std::size_t totalCommands=0;
+    std::size_t totalCommands=0,totalSprites=0;
     for(std::size_t n=0;n<definitions.size();++n){
         const auto& e=definitions[n];
         if(n<events.size() && (!e.id || !ids.insert(e.id).second || !validCell(e.map,e.cell) ||
@@ -103,6 +103,11 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                page.variableId<0 || page.variableId>maxGameValues || !validNumber(page.variableMin) ||
                page.commands.size()>maxEventCommands || page.selfSwitch<0 || page.selfSwitch>4 || !validRoute(page))
                 throw std::invalid_argument("Invalid event page");
+            if(!page.spritePng.empty()){
+                if(page.spritePng.size()>maxNpcSpriteBytes-totalSprites)throw std::invalid_argument("NPC sprite budget exceeded");
+                totalSprites+=page.spritePng.size();
+                characterSheetSize(page.spritePng);
+            }
             totalCommands+=page.commands.size();
             if(totalCommands>65536)throw std::invalid_argument("Project event command limit exceeded");
             std::vector<bool> branches;

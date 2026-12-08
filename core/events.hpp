@@ -25,6 +25,8 @@ struct CommonEvent {
 };
 using CommonEvents=std::vector<CommonEvent>;
 constexpr std::size_t maxCommonEvents=256,maxExpandedCommands=4096;
+enum class NpcMovement { Custom, Random, Approach };
+constexpr std::size_t maxNpcSpriteBytes=2*1024*1024;
 struct EventPage {
     EventTrigger trigger=EventTrigger::Action;
     bool solid=true;
@@ -34,6 +36,8 @@ struct EventPage {
     std::string route{}; // D,L,R,U in order
     int routeInterval=350;
     bool repeatRoute=true,skipBlocked=false;
+    NpcMovement movement=NpcMovement::Custom;
+    std::string spritePng{};
 };
 struct GameState {
     std::array<bool,maxGameValues+1> switches{};
