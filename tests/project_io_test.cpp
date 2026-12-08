@@ -70,10 +70,12 @@ int main() {
     doc.events[0].pages.push_back(page);
     doc.commonEvents.push_back({1,"Shared",{{il::CommandKind::AddVariable,"",{},3,2}}});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::CallCommon,"",{},1});
+    doc.commonEvents[0].commands.push_back({il::CommandKind::Script,"game.set_switch(1,true)"});
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.commonEvents[0].commands.back().kind==il::CommandKind::Script && decoded.commonEvents[0].commands.back().text=="game.set_switch(1,true)");
     CHECK(decoded.commonEvents.size()==1 && decoded.commonEvents[0].name=="Shared" && decoded.commonEvents[0].commands[0].value==2);
     CHECK(decoded.events[0].pages[0].route=="RDLU" && decoded.events[0].pages[0].routeInterval==400 && !decoded.events[0].pages[0].repeatRoute && decoded.events[0].pages[0].skipBlocked);
     CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands.back().kind==il::CommandKind::CallCommon && decoded.events[0].pages[0].commands[2].value==-5);

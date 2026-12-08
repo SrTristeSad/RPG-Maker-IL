@@ -87,5 +87,21 @@ int main(){
         fanout.push_back(std::move(event));
     }
     rejected=false;try{validateEvents({},maps,fanout);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    MapEvent scriptEvent{8,1,{0,0},"Script"};
+    EventPage scriptPage;
+    scriptPage.commands={{CommandKind::Script,"game.set_variable(1,7)"},{CommandKind::AddVariable,"",{},1,1}};
+    scriptEvent.pages={scriptPage};
+    validateEvents({scriptEvent},maps);
+    auto runner=+[](std::string_view source,GameState& state,EventId id)->std::string {
+        if(source=="game.set_variable(1,7)" && id==8){state.variables[1]=7;return {};}
+        return "test failure";
+    };
+    EventSequence scripted(nullptr,nullptr,runner);scripted.begin(scriptEvent);
+    CHECK(scripted.state.variables[1]==8 && !scripted.active());
+    EventSequence unavailable;unavailable.begin(scriptEvent);
+    CHECK(unavailable.message.find("Lua error:")==0 && unavailable.state.variables[1]==0);
+    unavailable.dismissMessage();CHECK(!unavailable.active());
+    scriptEvent.pages[0].trigger=EventTrigger::Parallel;
+    rejected=false;try{validateEvents({scriptEvent},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }

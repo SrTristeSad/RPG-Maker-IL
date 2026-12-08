@@ -52,7 +52,7 @@ void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& 
                 throw std::invalid_argument("Recursive or excessively nested common event");
             stack.push_back(target->id);expandCommands(target->commands,common,output,stack,parallel,visits);stack.pop_back();
         }else{
-            if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer))
+            if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script))
                 throw std::invalid_argument("Parallel common calls cannot show text, choices or transfer");
             if(output.size()>=maxExpandedCommands)throw std::invalid_argument("Expanded event command limit exceeded");
             output.push_back(command);
@@ -107,11 +107,11 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
             if(totalCommands>65536)throw std::invalid_argument("Project event command limit exceeded");
             std::vector<bool> branches;
             for(const auto& command:page.commands){
-                if(command.text.size()>1024)throw std::invalid_argument("Event text too long");
+                if(command.text.size()>(command.kind==CommandKind::Script?maxScriptBytes:1024))throw std::invalid_argument("Event text too long");
                 if(command.target && !validCell(command.target->map,command.target->cell))
                     throw std::invalid_argument("Invalid command transfer");
                 if(page.trigger==EventTrigger::Parallel && (command.kind==CommandKind::Text ||
-                    command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer))
+                    command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script))
                     throw std::invalid_argument("Parallel pages cannot show text, choices or transfer");
                 switch(command.kind){
                     case CommandKind::Text:break;
@@ -124,6 +124,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::Script:if(command.text.empty())throw std::invalid_argument("Empty Lua script");break;
                     case CommandKind::CallCommon:if(!findCommon(common,command.index))throw std::invalid_argument("Unknown common event");break;
                     default:throw std::invalid_argument("Invalid event command");
                 }
@@ -235,6 +236,14 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::Script:{
+                const auto error=script_?script_(c.text,gameState(),event_):std::string("Lua script runner unavailable");
+                if(!error.empty()){
+                    cursor_=commands_.size();
+                    message="Lua error: "+error.substr(0,512);
+                }
+                break;
+            }
         }
     }
 }

@@ -49,3 +49,5 @@ Event trigger 2 is Autorun. Optional page `selfSwitch` is 0 (none) or 1–4 (A�
 Trigger 3 selects Parallel. Optional page fields `route` (up to 128 D/L/R/U characters), `routeInterval` (160–60000 ms, default 350), `repeatRoute` (default true), `skipBlocked` (default false) configure autonomous movement. Parallel commands cannot show text, choices or transfer; old pages default to no route. NPC positions and scheduler state are runtime-only.
 
 Optional `commonEvents` contains records `{id,name,commands}` with command syntax identical to page commands. Kind 13 calls a common event by `index`. IDs 1–999, up to 256 definitions and 128 commands each; missing references, cycles and excessive expansion rejected. Legacy projects default to an empty library.
+
+Command kind 14 is a Lua script stored in `text` (1–8192 bytes). It is forbidden in parallel events, including nested common calls. Older builds cannot load the new command kind.

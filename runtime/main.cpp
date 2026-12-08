@@ -7,6 +7,7 @@
 #include "map_edit.hpp"
 #include "player.hpp"
 #include "event_scheduler.hpp"
+#include "lua_script.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -198,6 +199,7 @@ il::ProjectDocument sampleProject(){
 int main(int argc,char** argv){
     try{
         if(!testLua())return 1;
+        if(argc>1 && (std::string_view(argv[1])=="--self-test" || std::string_view(argv[1])=="--smoke-test") && !il::testLuaScripts())return 1;
         if(argc>1 && std::string_view(argv[1])=="--self-test") return 0;
         const bool smoke=argc>1 && std::string_view(argv[1])=="--smoke-test";
         auto document=smoke || argc==1?sampleProject():il::loadProject(std::filesystem::u8path(argv[1]));
@@ -236,7 +238,7 @@ int main(int argc,char** argv){
             if(!passable)throw std::runtime_error("Configured player start is blocked");
             player.emplace(cell);
         } else if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
-        il::EventSequence sequence(nullptr,&document.commonEvents);
+        il::EventSequence sequence(nullptr,&document.commonEvents,il::runLuaScript);
         il::ParallelEvents parallel(sequence.state,&document.commonEvents);
         il::NpcRoutes routes;
         if(smoke){

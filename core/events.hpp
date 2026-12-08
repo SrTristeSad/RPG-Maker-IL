@@ -11,7 +11,7 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -67,8 +67,11 @@ Cell adjacentCell(Cell cell,Direction direction) noexcept;
 const MapEvent* eventAt(const std::vector<MapEvent>& events,MapId map,Cell cell) noexcept;
 const MapEvent* actionEvent(const std::vector<MapEvent>& events,MapId map,Cell cell,Direction direction,const GameState& state=GameState{}) noexcept;
 bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell cell,const GameState& state=GameState{}) noexcept;
+constexpr std::size_t maxScriptBytes=8192;
+// Returns an empty string on success or a diagnostic on failure.
+using ScriptRunner=std::string(*)(std::string_view,GameState&,EventId);
 struct EventSequence {
-    explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr):shared_(shared),common_(common){}
+    explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}
     GameState state;
     std::string message;
     std::optional<PlayerStart> transfer;
@@ -84,6 +87,7 @@ struct EventSequence {
 private:
     GameState* shared_=nullptr;
     const CommonEvents* common_=nullptr;
+    ScriptRunner script_=nullptr;
     GameState& gameState() noexcept {return shared_?*shared_:state;}
     std::vector<EventCommand> commands_;
     std::size_t cursor_=0;

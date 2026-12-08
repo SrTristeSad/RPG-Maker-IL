@@ -30,6 +30,7 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::IfVariable:return QStringLiteral("IF Variable %1 >= %2").arg(c.index).arg(c.value);
         case il::CommandKind::IfVariableEqual:return QStringLiteral("IF Variable %1 = %2").arg(c.index).arg(c.value);
         case il::CommandKind::CallCommon:return QStringLiteral("Call Common Event %1").arg(c.index);
+        case il::CommandKind::Script:return "Run Lua Script: "+str(c.text).left(64);
         case il::CommandKind::Else:return "ELSE";
         case il::CommandKind::End:return "END";
         case il::CommandKind::Wait:return QStringLiteral("Wait %1 ms").arg(c.value);
@@ -40,15 +41,15 @@ QString commandLabel(const il::EventCommand& c){
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
     auto* tx=new QSpinBox;auto* ty=new QSpinBox;auto* index=new QSpinBox;auto* value=new QSpinBox;
     index->setRange(1,il::maxGameValues);index->setValue(c.index);
     auto update=[&]{
-        const int k=kind->currentIndex();text->setEnabled(k==0 || k==11);
-        text->setPlaceholderText(k==11?"2-4 options, one per line":"Message");target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
+        const int k=kind->currentIndex();text->setEnabled(k==0 || k==11 || k==14);
+        text->setPlaceholderText(k==14?"game.set_variable(1, 42)":k==11?"2-4 options, one per line":"Message");target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
         index->setEnabled((k>=2 && k<=7)||k==11||k==12||k==13);
         value->setEnabled((k>=2 && k<=7)||k==10||k==12);
         index->setRange(1,k==5?4:il::maxGameValues);
@@ -70,7 +71,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
     c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());c.index=index->value();c.value=value->value();
-    if(c.kind==il::CommandKind::Text || c.kind==il::CommandKind::Choice)c.text=text->toPlainText().toUtf8().toStdString();
+    if(c.kind==il::CommandKind::Text || c.kind==il::CommandKind::Choice || c.kind==il::CommandKind::Script)c.text=text->toPlainText().toUtf8().toStdString();
     if(c.kind==il::CommandKind::Transfer)c.target=il::PlayerStart{target->currentData().toUInt(),{tx->value(),ty->value()}};
     return true;
 }
