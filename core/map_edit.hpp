@@ -14,6 +14,9 @@ using TileStack = std::array<TileId,MapGrid::layerCount>;
 bool isGroundTile(TileId tile) noexcept;
 TileStack automaticPlacement(TileStack before,TileId tile) noexcept;
 TileStack readTileStack(const MapGrid& map,int x,int y);
+// Automatic shadow heuristic for A3/A4 to the right of a vertical pair.
+TileId automaticShadow(TileId ground,TileId west,TileId northwest) noexcept;
+TileId effectiveShadow(const MapGrid& map,int x,int y);
 
 struct TileEdit {
     int x, y, layer;

@@ -103,6 +103,13 @@ std::string encodeProject(const ProjectDocument& d) {
         {"tileSize",d.project.tileSize},
         {"layers",std::move(layers)}
     };
+    Json regions=Json::array(),shadows=Json::array();
+    for (int y=0;y<d.map.height();++y) for (int x=0;x<d.map.width();++x) {
+        regions.push_back(d.map.region(x,y));
+        shadows.push_back(d.map.shadowOverride(x,y));
+    }
+    root["regions"]=std::move(regions);
+    root["shadows"]=std::move(shadows);
     Json sheets=Json::array();
     for (std::size_t i=0;i<a2SheetSlot;++i) sheets.push_back(toHex(d.sheets[i]));
     if (!d.sheets[a2SheetSlot].empty()) root["a2Tileset"]=toHex(d.sheets[a2SheetSlot]);
@@ -148,6 +155,17 @@ ProjectDocument decodeProject(std::string_view text) {
             map.setTile(static_cast<int>(i % p.width),static_cast<int>(i / p.width),z,static_cast<TileId>(id));
         }
     }
+    const auto readChannel=[&](const char* key,int channel,TileId max) {
+        if (!root.contains(key)) return;
+        const auto& values=root.at(key);
+        if (!values.is_array() || values.size()!=count)
+            throw std::invalid_argument("Invalid map metadata length");
+        for (std::size_t i=0;i<count;++i)
+            map.setChannel(static_cast<int>(i%p.width),static_cast<int>(i/p.width),channel,
+                           static_cast<TileId>(integer(values.at(i),max)));
+    };
+    readChannel("regions",MapGrid::regionChannel,255);
+    readChannel("shadows",MapGrid::shadowChannel,MapGrid::autoShadow);
     TilesetSheets sheets{};
     if (root.contains("tilesets")) {
         const auto& encoded=root.at("tilesets");

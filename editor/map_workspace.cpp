@@ -85,7 +85,7 @@ bool drawAutotile(QPainter& p,const QRect& dest,il::TileId id,std::uint8_t mask,
     }
     return true;
 }
-enum class Tool { Pencil, Rectangle, Ellipse, Fill };
+enum class Tool { Pencil, Rectangle, Ellipse, Fill, Shadow };
 }
 
 class MapCanvas final : public QWidget {
@@ -112,6 +112,9 @@ public:
     int layer=il::automaticLayer;
     il::TileBrush brush{1};
     Tool tool=Tool::Pencil;
+    bool regionMode=false;
+    il::TileBrush regionBrush{1};
+    std::function<void(il::TileId)> regionPicked;
     std::function<void()> changed;
     std::function<void(QPoint)> hovered;
     std::function<void(il::TileId)> picked;
@@ -130,7 +133,7 @@ protected:
             auto stack=visibleStack(x,y);
             for (int z=0;z<il::MapGrid::layerCount;++z) {
                 const auto id=stack[z];
-                p.setOpacity(layer==il::automaticLayer || z==layer ? 1.0 : 0.45);
+                p.setOpacity(regionMode || layer==il::automaticLayer || z==layer ? 1.0 : 0.45);
                 bool drawn=false;
                 if (sheets && il::isAutotile(id)) {
                     std::array<il::TileId,8> neighbors{};
@@ -145,8 +148,19 @@ protected:
                 }
                 if (!drawn && sheets) drawn=drawImported(p,r,id,*sheets);
                 if (!drawn) drawTile(p,r,id);
+                if (z==1) paintShadow(p,r,x,y);
             }
             p.setOpacity(1.0);
+            if (regionMode) {
+                auto region=grid.region(x,y);
+                if (const auto value=preview(x,y)) region=*value;
+                if (region) {
+                    QColor color=QColor::fromHsv(static_cast<int>((region*47)%360),180,230,140);
+                    p.fillRect(r.adjusted(1,1,-1,-1),color);
+                    p.setPen(Qt::white);
+                    p.drawText(r,Qt::AlignCenter,QString::number(region));
+                }
+            }
             p.setPen(QColor(0,0,0,45));
             p.drawRect(r.adjusted(0,0,-1,-1));
         }
@@ -157,6 +171,11 @@ protected:
         if (!inside(cell)) return;
         if (event->button()==Qt::RightButton) {
             cancelStroke();
+            if (regionMode) {if (regionPicked) regionPicked(editor->grid().region(cell.x(),cell.y()));return;}
+            if (tool==Tool::Shadow) {
+                if (editor->apply({{cell.x(),cell.y(),il::MapGrid::shadowChannel,il::MapGrid::autoShadow}})) fireChanged();
+                return;
+            }
             if (picked) {
                 if (layer==il::automaticLayer) {
                     const auto stack=il::readTileStack(editor->grid(),cell.x(),cell.y());
@@ -169,12 +188,19 @@ protected:
         }
         if (event->button()!=Qt::LeftButton) return;
         setFocus(Qt::MouseFocusReason);
-        if (tool==Tool::Fill) {
-            if (editor->flood(cell.x(),cell.y(),layer,brush)) fireChanged();
+        if (!regionMode && tool==Tool::Shadow) {
+            const auto pos=event->position();
+            const int q=(pos.x()-cell.x()*pixels>=pixels/2?1:0)+(pos.y()-cell.y()*pixels>=pixels/2?2:0);
+            const auto mask=il::effectiveShadow(editor->grid(),cell.x(),cell.y())^(1u<<q);
+            if (editor->apply({{cell.x(),cell.y(),il::MapGrid::shadowChannel,mask}})) fireChanged();
+            return;
+        }
+        if (activeTool()==Tool::Fill) {
+            if (editor->flood(cell.x(),cell.y(),activeChannel(),activeBrush())) fireChanged();
             return;
         }
         dragging=true; start=last=cell; stroke.clear();
-        if (tool==Tool::Pencil) { last=QPoint(0,0); addStamp(last); }
+        if (activeTool()==Tool::Pencil) { last=QPoint(0,0); addStamp(last); }
         update();
     }
     void mouseMoveEvent(QMouseEvent* event) override {
@@ -184,7 +210,7 @@ protected:
         if (!dragging || !(event->buttons() & Qt::LeftButton)) return;
         cell.setX(std::clamp(cell.x(),0,editor->grid().width()-1));
         cell.setY(std::clamp(cell.y(),0,editor->grid().height()-1));
-        if (tool==Tool::Pencil) {
+        if (activeTool()==Tool::Pencil) {
             const auto next=anchorAt(cell);
             addLine(last,next); last=next;
         } else last=cell;
@@ -195,17 +221,17 @@ protected:
         QPoint cell=cellAt(event->position());
         cell.setX(std::clamp(cell.x(),0,editor->grid().width()-1));
         cell.setY(std::clamp(cell.y(),0,editor->grid().height()-1));
-        if (tool==Tool::Pencil) {
+        if (activeTool()==Tool::Pencil) {
             const auto next=anchorAt(cell);
             addLine(last,next); last=next;
         } else last=cell; dragging=false;
         bool edited=false;
-        if (tool==Tool::Rectangle) edited=editor->rectangle(start.x(),start.y(),last.x(),last.y(),layer,brush);
-        else if (tool==Tool::Ellipse) edited=editor->ellipse(start.x(),start.y(),last.x(),last.y(),layer,brush);
+        if (activeTool()==Tool::Rectangle) edited=editor->rectangle(start.x(),start.y(),last.x(),last.y(),activeChannel(),activeBrush());
+        else if (activeTool()==Tool::Ellipse) edited=editor->ellipse(start.x(),start.y(),last.x(),last.y(),activeChannel(),activeBrush());
         else {
             std::vector<il::TileEdit> batch;
             batch.reserve(stroke.size());
-            for (const auto& c:stroke) batch.push_back({c.first.first,c.first.second,layer,c.second});
+            for (const auto& c:stroke) batch.push_back({c.first.first,c.first.second,activeChannel(),c.second});
             edited=editor->apply(batch);
         }
         stroke.clear();
@@ -220,6 +246,22 @@ protected:
         return QWidget::event(event);
     }
 private:
+    Tool activeTool() const {return regionMode && tool==Tool::Shadow?Tool::Pencil:tool;}
+    int activeChannel() const {return regionMode?il::MapGrid::regionChannel:layer;}
+    const il::TileBrush& activeBrush() const {return regionMode?regionBrush:brush;}
+    void paintShadow(QPainter& p,const QRect& r,int x,int y) const {
+        const auto& grid=editor->grid();
+        auto mask=grid.shadowOverride(x,y);
+        if (mask==il::MapGrid::autoShadow) {
+            mask=0;
+            if (x>0 && y>0) mask=il::automaticShadow(visibleStack(x,y)[0],visibleStack(x-1,y)[0],visibleStack(x-1,y-1)[0]);
+        }
+        p.setOpacity(1.0);
+        for(int i=0;i<4;++i) if(mask&(1u<<i)) {
+            const int w=r.width()/2,h=r.height()/2;
+            p.fillRect(QRect(r.x()+(i%2)*w,r.y()+(i/2)*h,w,h),QColor(0,0,0,96));
+        }
+    }
     bool dragging=false;
     QPoint start,last;
     std::map<std::pair<int,int>,il::TileId> stroke;
@@ -227,7 +269,7 @@ private:
     bool inside(QPoint c) const { return editor && editor->grid().contains(c.x(),c.y(),layer==il::automaticLayer?0:layer); }
     il::TileStack visibleStack(int x,int y) const {
         auto stack=il::readTileStack(editor->grid(),x,y);
-        if (const auto value=preview(x,y)) {
+        if (!regionMode) if (const auto value=preview(x,y)) {
             if (layer==il::automaticLayer) stack=il::automaticPlacement(stack,*value);
             else stack[layer]=*value;
         }
@@ -235,24 +277,24 @@ private:
     }
     std::optional<il::TileId> preview(int x,int y) const {
         if (!dragging) return {};
-        if (tool==Tool::Pencil) {
+        if (activeTool()==Tool::Pencil) {
             const auto found=stroke.find({x,y});
             return found==stroke.end() ? std::optional<il::TileId>{} : std::optional<il::TileId>{found->second};
         }
         const int left=std::min(start.x(),last.x()), top=std::min(start.y(),last.y());
         if (x<left || x>std::max(start.x(),last.x()) || y<top || y>std::max(start.y(),last.y())) return {};
-        if (tool==Tool::Ellipse && !il::ellipseContains(x,y,start.x(),start.y(),last.x(),last.y())) return {};
-        return brush.repeated(x-left,y-top);
+        if (activeTool()==Tool::Ellipse && !il::ellipseContains(x,y,start.x(),start.y(),last.x(),last.y())) return {};
+        return activeBrush().repeated(x-left,y-top);
     }
     QPoint anchorAt(QPoint cell) const {
-        return QPoint(static_cast<int>(std::floor(static_cast<double>(cell.x()-start.x())/brush.width())),
-                      static_cast<int>(std::floor(static_cast<double>(cell.y()-start.y())/brush.height())));
+        return QPoint(static_cast<int>(std::floor(static_cast<double>(cell.x()-start.x())/activeBrush().width())),
+                      static_cast<int>(std::floor(static_cast<double>(cell.y()-start.y())/activeBrush().height())));
     }
     void addStamp(QPoint anchor) {
-        const int x=start.x()+anchor.x()*brush.width(), y=start.y()+anchor.y()*brush.height();
+        const int x=start.x()+anchor.x()*activeBrush().width(), y=start.y()+anchor.y()*activeBrush().height();
         // Clip stamps on every map edge, including origins left/above the map.
-        for (int dy=0;dy<brush.height();++dy) for (int dx=0;dx<brush.width();++dx)
-            if (editor->grid().contains(x+dx,y+dy,layer==il::automaticLayer?0:layer)) stroke[{x+dx,y+dy}]=brush.at(dx,dy);
+        for (int dy=0;dy<activeBrush().height();++dy) for (int dx=0;dx<activeBrush().width();++dx)
+            if (editor->grid().contains(x+dx,y+dy,layer==il::automaticLayer?0:layer)) stroke[{x+dx,y+dy}]=activeBrush().at(dx,dy);
     }
     void addLine(QPoint a,QPoint b) {
         int x=a.x(),y=a.y(), dx=std::abs(b.x()-x),dy=-std::abs(b.y()-y);
@@ -290,7 +332,28 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
         rebuildPalette(t);
         connect(palette,&QTableWidget::itemSelectionChanged,this,[this,t]{ if(tabs_->currentIndex()==t) paletteSelection(t); });
     }
-    connect(tabs_,&QTabWidget::currentChanged,this,[this](int index){paletteSelection(index);});
+    auto* regions=new QTableWidget(32,8);
+    regions->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    regions->setSelectionMode(QAbstractItemView::SingleSelection);
+    regions->horizontalHeader()->hide();regions->verticalHeader()->hide();
+    regions->horizontalHeader()->setDefaultSectionSize(40);
+    regions->verticalHeader()->setDefaultSectionSize(32);
+    for(int id=0;id<256;++id) {
+        auto* item=new QTableWidgetItem(QString::number(id));
+        item->setTextAlignment(Qt::AlignCenter);
+        item->setBackground(id?QColor::fromHsv((id*47)%360,150,210):QColor(230,230,230));
+        item->setForeground(Qt::black);
+        regions->setItem(id/8,id%8,item);
+    }
+    tabs_->addTab(regions,"R");
+    regions->setCurrentCell(0,1);
+    connect(regions,&QTableWidget::currentCellChanged,this,[this](int row,int col,int,int){
+        if (canvas_ && row>=0 && col>=0) {canvas_->cancelStroke();canvas_->regionBrush=il::TileBrush(static_cast<il::TileId>(row*8+col));}
+    });
+    connect(tabs_,&QTabWidget::currentChanged,this,[this](int index){
+        if(canvas_) {canvas_->cancelStroke();canvas_->regionMode=index==5;canvas_->update();}
+        if(index>=0 && index<5) paletteSelection(index);
+    });
     selectBrush(1);
     maps_=new QTreeWidget(left);
     maps_->setHeaderHidden(true);
@@ -310,9 +373,10 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     canvas_->brush=brush_;
     canvas_->changed=[this]{notifyChange();};
     canvas_->picked=[this](il::TileId id){pickBrush(id);};
+    canvas_->regionPicked=[regions](il::TileId id){regions->setCurrentCell(static_cast<int>(id/8),static_cast<int>(id%8));};
     canvas_->hovered=[this](QPoint pos){
         coordinates_->setText(pos.x()<0 ? QStringLiteral("Map") :
-            QStringLiteral("MAP001  (%1, %2)  %3  Tile %4").arg(pos.x()).arg(pos.y()).arg(layer_==il::automaticLayer ? QStringLiteral("Auto") : QStringLiteral("Layer %1").arg(layer_+1)).arg(brush_.at(0,0)));
+            QStringLiteral("MAP001  (%1, %2)  %3  %4").arg(pos.x()).arg(pos.y()).arg(canvas_->regionMode ? QStringLiteral("Region") : layer_==il::automaticLayer ? QStringLiteral("Auto") : QStringLiteral("Layer %1").arg(layer_+1)).arg(canvas_->regionMode?canvas_->regionBrush.at(0,0):brush_.at(0,0)));
     };
     setProjectOpen(false);
 }
@@ -383,7 +447,7 @@ void MapWorkspace::selectPattern(il::TileBrush brush) {
     if (canvas_) { canvas_->cancelStroke(); canvas_->brush=brush_; }
 }
 void MapWorkspace::paletteSelection(int tab) {
-    if (tab<0) return;
+    if (tab<0 || tab>=5) return;
     auto* table=qobject_cast<QTableWidget*>(tabs_->widget(tab));
     if (!table) return;
     const auto ranges=table->selectedRanges();
@@ -404,7 +468,7 @@ void MapWorkspace::paletteSelection(int tab) {
     selectPattern(il::TileBrush(r.columnCount(),r.rowCount(),std::move(ids)));
 }
 void MapWorkspace::pickBrush(il::TileId id) {
-    for (int t=0;t<tabs_->count();++t) {
+    for (int t=0;t<5;++t) {
         auto* table=qobject_cast<QTableWidget*>(tabs_->widget(t));
         if (!table) continue;
         for (int y=0;y<table->rowCount();++y) for (int x=0;x<table->columnCount();++x) {
@@ -413,6 +477,7 @@ void MapWorkspace::pickBrush(il::TileId id) {
             const QSignalBlocker blockTabs(tabs_);
             const QSignalBlocker blockTable(table);
             tabs_->setCurrentIndex(t);
+            if(canvas_) canvas_->regionMode=false;
             table->clearSelection();
             table->setCurrentCell(y,x,QItemSelectionModel::ClearAndSelect);
             table->scrollToItem(item);
@@ -438,12 +503,12 @@ void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar
     toolbar->addSeparator();
     auto* tools=new QActionGroup(this);
     tools->setExclusive(true);
-    const std::pair<const char*,Tool> choices[]={{"Pencil",Tool::Pencil},{"Rectangle",Tool::Rectangle},{"Ellipse",Tool::Ellipse},{"Flood Fill",Tool::Fill}};
+    const std::pair<const char*,Tool> choices[]={{"Pencil",Tool::Pencil},{"Rectangle",Tool::Rectangle},{"Ellipse",Tool::Ellipse},{"Flood Fill",Tool::Fill},{"Shadow Pen",Tool::Shadow}};
     for (const auto& choice:choices) {
         auto* action=draw->addAction(QString::fromLatin1(choice.first));
         action->setCheckable(true); tools->addAction(action); toolbar->addAction(action);
         action->setChecked(choice.second==Tool::Pencil);
-        connect(action,&QAction::triggered,this,[this,choice]{canvas_->cancelStroke();canvas_->tool=choice.second;});
+        connect(action,&QAction::triggered,this,[this,choice]{canvas_->cancelStroke();canvas_->tool=choice.second; if(choice.second==Tool::Shadow && tabs_->currentIndex()==5) tabs_->setCurrentIndex(0);});
     }
     toolbar->addSeparator();
     auto* layers=new QActionGroup(this);

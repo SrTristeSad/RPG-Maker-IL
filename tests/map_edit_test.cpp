@@ -1,4 +1,5 @@
 #include "map_edit.hpp"
+#include "autotile.hpp"
 #include <stdexcept>
 #include <iostream>
 
@@ -108,5 +109,28 @@ int main() {
     try { automatic.apply({{0,0,a,7},{-1,0,a,8}}); }
     catch(const std::out_of_range&) {caught=true;}
     CHECK(caught && automatic.grid().tile(0,0,0)==6);
+    il::MapEdit metadata(il::MapGrid(4,4));
+    const int reg=il::MapGrid::regionChannel, sh=il::MapGrid::shadowChannel;
+    CHECK(metadata.grid().shadowOverride(0,0)==il::MapGrid::autoShadow);
+    CHECK(!metadata.grid().contains(0,0,reg));
+    CHECK(metadata.rectangle(0,0,2,2,reg,255));
+    CHECK(metadata.grid().region(2,2)==255 && metadata.grid().tile(2,2,0)==0);
+    CHECK(metadata.flood(0,0,reg,9));
+    CHECK(metadata.grid().region(2,2)==9 && metadata.grid().region(3,3)==0);
+    CHECK(metadata.undo() && metadata.grid().region(2,2)==255);
+    CHECK(metadata.apply({{0,0,0,il::a3TileBase},{0,1,0,il::a3TileBase},{1,1,0,il::a2TileBase}}));
+    CHECK(il::effectiveShadow(metadata.grid(),1,1)==5);
+    CHECK(metadata.apply({{1,1,sh,0}}));
+    CHECK(il::effectiveShadow(metadata.grid(),1,1)==0);
+    CHECK(metadata.undo() && il::effectiveShadow(metadata.grid(),1,1)==5);
+    CHECK(metadata.redo() && il::effectiveShadow(metadata.grid(),1,1)==0);
+    CHECK(metadata.apply({{1,1,sh,il::MapGrid::autoShadow}}));
+    CHECK(il::effectiveShadow(metadata.grid(),1,1)==5);
+    caught=false;
+    try {metadata.apply({{3,3,reg,1},{0,0,reg,256}});} catch(const std::invalid_argument&){caught=true;}
+    CHECK(caught && metadata.grid().region(3,3)==0);
+    caught=false;
+    try {metadata.apply({{0,0,sh,17}});} catch(const std::invalid_argument&){caught=true;}
+    CHECK(caught && metadata.grid().shadowOverride(0,0)==il::MapGrid::autoShadow);
     std::cout << "Map edit tests passed\n";
 }

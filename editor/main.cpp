@@ -142,6 +142,7 @@ public:
             if (il::floorMask(edits_->grid(),7,3,0)!=255) return false;
             if (!edits_->rectangle(2,2,4,4,il::automaticLayer,il::a2TileBase)) return false;
             if (il::floorMask(edits_->grid(),3,3,0)!=255) return false;
+            if (!edits_->apply({{0,0,il::MapGrid::regionChannel,255},{0,0,il::MapGrid::shadowChannel,3}})) return false;
             if (!edits_->apply({{1,1,3,il::importedTileBase+1}})) return false;
             workspace_->notifyChange();
             if (!undo_->isEnabled()) return false;
@@ -152,7 +153,7 @@ public:
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if (dirty_ || document_->project.title != "Smoke test" ||
-                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty()) return false;
+                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3) return false;
             try {
                 readDocument(QDir(temp.path()).filePath(QStringLiteral("missing.ilproject")));
                 return false;

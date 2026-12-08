@@ -48,10 +48,14 @@ int main() {
     auto wrong=doc.sheets;
     wrong[il::a4SheetSlot]=header;
     CHECK(rejects([&]{il::validateSheets(wrong);}));
+    doc.map.setChannel(1,0,il::MapGrid::regionChannel,255);
+    doc.map.setChannel(0,1,il::MapGrid::shadowChannel,7);
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.map.region(1,0)==255 && decoded.map.shadowOverride(0,1)==7);
+    CHECK(decoded.map.shadowOverride(1,1)==il::MapGrid::autoShadow);
     CHECK(decoded.project.width==2 && decoded.project.height==2);
     CHECK(decoded.map.tile(1,1,3)==std::numeric_limits<il::TileId>::max());
     CHECK(decoded.map.tile(0,1,1)==12 && decoded.map.tile(0,1,0)==0);
@@ -63,6 +67,8 @@ int main() {
         return rejects([&]{ il::decodeProject(changed); });
     };
     CHECK(invalid("\"version\":1","\"version\":2"));
+    CHECK(invalid("\"regions\":[0,255,0,0]","\"regions\":[0,256,0,0]"));
+    CHECK(invalid("\"shadows\":[16,16,7,16]","\"shadows\":[16,16,17,16]"));
     CHECK(invalid("89504e47","zz504e47"));
     CHECK(invalid("\"width\":2","\"width\":257"));
     CHECK(invalid("\"width\":2","\"width\":0"));

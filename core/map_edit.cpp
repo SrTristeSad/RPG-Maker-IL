@@ -12,7 +12,7 @@ namespace il {
 namespace {
 int checkedLayer(int layer) { return layer==automaticLayer ? 0 : layer; }
 TileId floodTarget(const MapGrid& grid,int x,int y,int layer,TileId brush) {
-    if (layer!=automaticLayer) return grid.tile(x,y,layer);
+    if (layer!=automaticLayer) return grid.channel(x,y,layer);
     if (isGroundTile(brush)) return grid.tile(x,y,0);
     const auto upper=grid.tile(x,y,3);
     return upper ? upper : grid.tile(x,y,2);
@@ -26,6 +26,16 @@ TileStack readTileStack(const MapGrid& map,int x,int y) {
     TileStack stack{};
     for (int z=0;z<MapGrid::layerCount;++z) stack[z]=map.tile(x,y,z);
     return stack;
+}
+TileId automaticShadow(TileId ground,TileId west,TileId northwest) noexcept {
+    const auto wall=[](TileId id){return isA3Tile(id)||isA4Tile(id);};
+    return (isA2Tile(ground)||isA5Tile(ground)) && wall(west) && wall(northwest) ? 5u : 0u;
+}
+TileId effectiveShadow(const MapGrid& map,int x,int y) {
+    const auto manual=map.shadowOverride(x,y);
+    if (manual!=MapGrid::autoShadow) return manual;
+    if (x==0 || y==0) return 0;
+    return automaticShadow(map.tile(x,y,0),map.tile(x-1,y,0),map.tile(x-1,y-1,0));
 }
 TileStack automaticPlacement(TileStack before,TileId tile) noexcept {
     if (isGroundTile(tile)) { before[0]=tile; before[1]=0; }
@@ -63,11 +73,11 @@ TileId TileBrush::repeated(int x,int y) const {
     return at((x%width_+width_)%width_,(y%height_+height_)%height_);
 }
 std::vector<TileEdit> TileBrush::stamp(const MapGrid& map,int x,int y,int layer) const {
-    if (!map.contains(x,y,checkedLayer(layer))) throw std::out_of_range("Invalid stamp origin");
+    if (!map.containsChannel(x,y,checkedLayer(layer))) throw std::out_of_range("Invalid stamp origin");
     std::vector<TileEdit> edits;
     edits.reserve(tiles_.size());
     for (int dy=0;dy<height_;++dy) for (int dx=0;dx<width_;++dx)
-        if (map.contains(x+dx,y+dy,checkedLayer(layer))) edits.push_back({x+dx,y+dy,layer,at(dx,dy)});
+        if (map.containsChannel(x+dx,y+dy,checkedLayer(layer))) edits.push_back({x+dx,y+dy,layer,at(dx,dy)});
     return edits;
 }
 
@@ -84,8 +94,10 @@ bool MapEdit::apply(const std::vector<TileEdit>& edits) {
     std::map<std::pair<int,int>,TileId> automatic;
     std::map<std::tuple<int,int,int>,TileId> unique;
     for (const auto& e : edits) {
-        if (!grid_.contains(e.x,e.y,checkedLayer(e.layer)))
+        if (!grid_.containsChannel(e.x,e.y,checkedLayer(e.layer)))
             throw std::out_of_range("Invalid edit coordinate");
+        if (!MapGrid::validChannelValue(checkedLayer(e.layer),e.value))
+            throw std::invalid_argument("Invalid metadata edit");
         if (e.layer==automaticLayer) automatic[{e.x,e.y}]=e.value;
         else unique[{e.x,e.y,e.layer}]=e.value;
     }
@@ -100,7 +112,7 @@ bool MapEdit::apply(const std::vector<TileEdit>& edits) {
     batch.reserve(unique.size());
     for (const auto& entry : unique) {
         const auto [x,y,z] = entry.first;
-        const auto before = grid_.tile(x,y,z);
+        const auto before = grid_.channel(x,y,z);
         if (before != entry.second)
             batch.push_back({{x,y,z,entry.second},before});
     }
@@ -114,7 +126,7 @@ bool MapEdit::apply(const std::vector<TileEdit>& edits) {
 
 void MapEdit::replay(const Batch& batch, bool forward) {
     for (const auto& c : batch)
-        grid_.setTile(c.edit.x,c.edit.y,c.edit.layer,forward ? c.edit.value : c.before);
+        grid_.setChannel(c.edit.x,c.edit.y,c.edit.layer,forward ? c.edit.value : c.before);
 }
 
 bool MapEdit::undo() {
@@ -137,7 +149,7 @@ bool MapEdit::rectangle(int x1,int y1,int x2,int y2,int layer,TileId value) {
     return rectangle(x1,y1,x2,y2,layer,TileBrush(value));
 }
 bool MapEdit::rectangle(int x1,int y1,int x2,int y2,int layer,const TileBrush& brush) {
-    if (!grid_.contains(x1,y1,checkedLayer(layer)) || !grid_.contains(x2,y2,checkedLayer(layer)))
+    if (!grid_.containsChannel(x1,y1,checkedLayer(layer)) || !grid_.containsChannel(x2,y2,checkedLayer(layer)))
         throw std::out_of_range("Invalid rectangle");
     if (x1 > x2) std::swap(x1,x2);
     if (y1 > y2) std::swap(y1,y2);
@@ -152,7 +164,7 @@ bool MapEdit::ellipse(int x1,int y1,int x2,int y2,int layer,TileId value) {
     return ellipse(x1,y1,x2,y2,layer,TileBrush(value));
 }
 bool MapEdit::ellipse(int x1,int y1,int x2,int y2,int layer,const TileBrush& brush) {
-    if (!grid_.contains(x1,y1,checkedLayer(layer)) || !grid_.contains(x2,y2,checkedLayer(layer)))
+    if (!grid_.containsChannel(x1,y1,checkedLayer(layer)) || !grid_.containsChannel(x2,y2,checkedLayer(layer)))
         throw std::out_of_range("Invalid ellipse");
     if (x1>x2) std::swap(x1,x2);
     if (y1>y2) std::swap(y1,y2);
@@ -175,7 +187,7 @@ bool MapEdit::flood(int x,int y,int layer,const TileBrush& brush) {
     std::vector<TileEdit> queue;
     queue.reserve(visited.size());
     auto add = [&](int nx,int ny) {
-        if (!grid_.contains(nx,ny,checkedLayer(layer))) return;
+        if (!grid_.containsChannel(nx,ny,checkedLayer(layer))) return;
         const auto i = static_cast<std::size_t>(ny)*w+nx;
         if (visited[i] || floodTarget(grid_,nx,ny,layer,brush.at(0,0)) != target) return;
         visited[i] = true;
