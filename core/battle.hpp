@@ -18,6 +18,8 @@ struct PartyActor {
     Battler battler;
     int level=1;
     long long exp=0;
+    RecordId weaponId=0;
+    std::array<RecordId,4> armorIds{};
 };
 struct Party {
     std::vector<PartyActor> actors;
@@ -26,6 +28,10 @@ struct Party {
     int count(DropKind kind,RecordId id) const;
     bool changeItem(DropKind kind,RecordId id,int delta);
     bool useItem(const Database& db,RecordId id,std::size_t target);
+    // Slots: 0 weapon, 1 shield, 2 head, 3 body, 4 accessory. ID 0 unequips.
+    bool equip(const Database& db,std::size_t actor,int slot,RecordId id);
+    bool moveActor(std::size_t from,std::size_t to);
+    bool useSkill(const Database& db,std::size_t actor,RecordId id,std::size_t target);
     void changeGold(long long delta);
     void gainExperience(const Database& db,long long amount);
 };

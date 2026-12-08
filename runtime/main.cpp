@@ -205,6 +205,83 @@ struct BattleAnimation {
             {p.x-rect.width/2.f,p.y-rect.height/2.f,static_cast<float>(rect.width),static_cast<float>(rect.height)});
     }
 };
+enum class FieldMode { Status, Item, Skill, Equip, Formation };
+struct FieldMenu {
+    bool open=false;
+    FieldMode mode=FieldMode::Status;
+    std::size_t actor=0,selection=0;
+    int slot=0;
+    std::string notice;
+};
+struct FieldEntry {il::RecordId id;std::string name;};
+std::vector<FieldEntry> fieldOptions(const FieldMenu& menu,const il::Party& party,const il::Database& db){
+    std::vector<FieldEntry> list;
+    if(menu.mode==FieldMode::Item){
+        for(const auto& item:db.items)if(party.count(il::DropKind::Item,item.id)>0)
+            list.push_back({item.id,item.name+" x"+std::to_string(party.count(il::DropKind::Item,item.id))});
+    }else if(menu.mode==FieldMode::Skill && menu.actor<party.actors.size()){
+        const auto& a=party.actors[menu.actor];
+        for(auto id:il::learnedSkills(db,a.battler.id,a.level))if(const auto* s=il::findSkill(db,id);
+            s && (s->effect==il::SkillEffect::RecoverHP || s->effect==il::SkillEffect::RecoverMP) &&
+            s->scope!=il::SkillScope::OneEnemy && s->scope!=il::SkillScope::AllEnemies)
+            list.push_back({id,s->name+" "+il::term(db,il::Term::MP)+" "+std::to_string(s->mpCost)});
+    }else if(menu.mode==FieldMode::Equip && menu.actor<party.actors.size()){
+        list.push_back({0,"(Unequip)"});
+        if(menu.slot==0){for(const auto& w:db.weapons)if(party.count(il::DropKind::Weapon,w.id)>0)list.push_back({w.id,w.name});}
+        else for(const auto& a:db.armors)if(static_cast<int>(a.slot)==menu.slot-1 && party.count(il::DropKind::Armor,a.id)>0)list.push_back({a.id,a.name});
+    }
+    return list;
+}
+void renderField(SDL_Renderer* r,const FieldMenu& menu,const il::Party& party,const il::Database& db){
+    require(SDL_SetRenderDrawColor(r,25,34,50,255));require(SDL_RenderClear(r));
+    auto line=[&](float x,float y,const std::string& s){
+        std::string ascii;for(unsigned char ch:s){if((ch&0xc0)==0x80)continue;ascii+=ch>=32 && ch<127?static_cast<char>(ch):'?';}
+        if(ascii.size()>94)ascii.resize(94);
+        require(SDL_SetRenderDrawColor(r,245,245,245,255));require(SDL_RenderDebugText(r,x,y,ascii.c_str()));
+    };
+    const char* names[]={"Status","Items","Skills","Equipment","Formation"};
+    line(24,20,std::string("Party / ")+names[static_cast<int>(menu.mode)]+" | "+il::term(db,il::Term::Gold)+": "+std::to_string(party.gold));
+    line(24,42,"F1 Status | F2 Items | F3 Skills | F4 Equip | F5 Formation");
+    solid(r,{12,68,viewW-24,115},15,22,34);
+    for(std::size_t i=0;i<party.actors.size();++i){
+        const auto& a=party.actors[i];const auto& b=a.battler;
+        line(24,82+i*22,std::string(i==menu.actor?"> ":"  ")+std::to_string(i+1)+". "+b.name+" Lv"+std::to_string(a.level)+
+            " HP "+std::to_string(b.hp)+"/"+std::to_string(b.parameters[0])+" MP "+std::to_string(b.mp)+"/"+std::to_string(b.parameters[1])+" EXP "+std::to_string(a.exp));
+    }
+    if(menu.actor<party.actors.size()){
+        const auto& a=party.actors[menu.actor];
+        if(menu.mode==FieldMode::Status){
+            const auto p=il::effectiveParameters(db,a.battler);
+            const char* labels[]={"Max HP","Max MP","Attack","Defense","M.Attack","M.Defense","Agility","Luck"};
+            for(int i=0;i<8;++i)line(24,206+i*22,std::string(labels[i])+": "+std::to_string(p[i]));
+            line(24,406,"Active states:");
+            std::size_t row=0;for(const auto& state:a.battler.states){if(row>=6)break;if(const auto* s=il::findState(db,state.first))line(32,426+row++*18,s->name+" ("+std::to_string(state.second)+")");}
+        }else if(menu.mode==FieldMode::Formation)line(24,210,"Select actor with 1-4; Left/Right moves that actor.");
+        else{
+            float start=208;
+            if(menu.mode==FieldMode::Equip){
+                const char* slots[]={"Weapon","Shield","Head","Body","Accessory"};
+                for(int i=0;i<5;++i){
+                    std::string label="(None)";
+                    if(i==0){if(const auto* w=il::findWeapon(db,a.weaponId))label=w->name;}
+                    else if(const auto* armor=il::findArmor(db,a.armorIds[i-1]))label=armor->name;
+                    line(24,200+i*18,std::string(i==menu.slot?"> ":"  ")+slots[i]+": "+label);
+                }
+                start=306;
+                line(24,294,"Left/Right: slot | Enter: equip / remove");
+            }else line(24,200,menu.mode==FieldMode::Item?"Enter: use on selected actor":"Enter: use skill on selected caster");
+            const auto entries=fieldOptions(menu,party,db);
+            const auto selected=entries.empty()?0:std::min(menu.selection,entries.size()-1);
+            const std::size_t first=selected>=9?selected-8:0;
+            for(std::size_t i=first;i<entries.size() && i<first+9;++i)
+                line(32,start+(i-first)*20,std::string(i==selected?"> ":"  ")+entries[i].name);
+            if(entries.empty())line(32,start,"(None)");
+        }
+    }else line(24,208,"No party members.");
+    line(24,viewH-64,menu.notice);
+    line(24,viewH-32,"1-4: actor | Up/Down: list | Tab / Esc: close");
+    require(SDL_RenderPresent(r));
+}
 enum class BattleMenu { Attack, Skill, Item };
 std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,const il::Party& party,std::size_t actor){
     std::vector<il::RecordId> ids;
@@ -391,24 +468,58 @@ int main(int argc,char** argv){
             if(!battle->act(il::BattleAction::Attack,0) || battle->result()!=il::BattleResult::Victory || party.gold!=5)return 12;
             battle.reset();
         }
+        FieldMenu field;
         bool running=true;
         auto last=SDL_GetTicks();
         do{
-            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;int menuMode=-1,menuMove=0;
+            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;int menuMode=-1,menuMove=0,fieldMode=-1,fieldMove=0;bool toggleField=false,escape=false;
             while(SDL_PollEvent(&event)){
-                if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE))running=false;
+                if(event.type==SDL_EVENT_QUIT)running=false;
+                if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key==SDLK_ESCAPE)escape=true;
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat){
                     switch(event.key.key){
                         case SDLK_1:choice=0;break;case SDLK_2:choice=1;break;
                         case SDLK_3:choice=2;break;case SDLK_4:choice=3;break;case SDLK_5:choice=4;break;case SDLK_6:choice=5;break;
                         case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=true;break;case SDLK_G:guard=true;break;case SDLK_A:menuMode=0;break;case SDLK_S:menuMode=1;break;case SDLK_I:menuMode=2;break;
-                        case SDLK_UP:menuMove=-1;break;case SDLK_DOWN:menuMove=1;break;default:break;
+                        case SDLK_UP:menuMove=-1;break;case SDLK_DOWN:menuMove=1;break;
+                        case SDLK_LEFT:fieldMove=-1;break;case SDLK_RIGHT:fieldMove=1;break;
+                        case SDLK_TAB:toggleField=true;break;
+                        case SDLK_F1:fieldMode=0;break;case SDLK_F2:fieldMode=1;break;case SDLK_F3:fieldMode=2;break;case SDLK_F4:fieldMode=3;break;case SDLK_F5:fieldMode=4;break;
+                        default:break;
                     }
                 }
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && (event.key.key==SDLK_RETURN || event.key.key==SDLK_SPACE || event.key.key==SDLK_Z))action=true;
             }
             const auto now=SDL_GetTicks();
             const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
+            if(escape && !field.open)running=false;
+            if(!running)break;
+            if(field.open && (escape || toggleField)){field.open=false;last=now;continue;}
+            if(toggleField && !battle && !sequence.active() && !pendingEncounter && player && !player->moving()){field.open=true;field.notice.clear();}
+            if(field.open){
+                if(fieldMode>=0){field.mode=static_cast<FieldMode>(fieldMode);field.selection=0;field.notice.clear();}
+                if(choice>=0 && static_cast<std::size_t>(choice)<party.actors.size()){
+                    field.actor=static_cast<std::size_t>(choice);field.selection=0;field.notice.clear();
+                }
+                if(fieldMove && field.mode==FieldMode::Equip){field.slot=std::clamp(field.slot+fieldMove,0,4);field.selection=0;}
+                if(fieldMove && field.mode==FieldMode::Formation && !party.actors.empty()){
+                    const auto to=static_cast<std::size_t>(std::clamp(static_cast<int>(field.actor)+fieldMove,0,static_cast<int>(party.actors.size()-1)));
+                    if(party.moveActor(field.actor,to))field.actor=to;
+                }
+                const auto entries=fieldOptions(field,party,document.database);
+                if(!entries.empty()){
+                    field.selection=static_cast<std::size_t>(std::clamp(static_cast<int>(field.selection)+menuMove,0,static_cast<int>(entries.size()-1)));
+                    if(action){
+                        const auto id=entries[field.selection].id;bool ok=false;
+                        if(field.mode==FieldMode::Item)ok=party.useItem(document.database,id,field.actor);
+                        else if(field.mode==FieldMode::Skill)ok=party.useSkill(document.database,field.actor,id,field.actor);
+                        else if(field.mode==FieldMode::Equip)ok=party.equip(document.database,field.actor,field.slot,id);
+                        field.notice=ok?"Done.":"Action unavailable.";
+                    }
+                }else field.selection=0;
+                renderField(renderer.get(),field,party,document.database);
+                last=now;if(!smoke)SDL_Delay(16);continue;
+            }
             if(battleTest && !battle && !sequence.active() && player && !player->moving()){
                 if(!party.actors.empty() && !document.database.troops.empty()){
                     try{battle.emplace(document.database,party,document.database.troops.front().id,battleSeed++);eventBattle=false;battleMenu=BattleMenu::Attack;selection=0;}

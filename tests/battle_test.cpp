@@ -30,5 +30,28 @@ int main(){
     learner.gainExperience(db,100);CHECK(learner.actors[0].level==2 && learnedSkills(db,1,2).size()==1);
     CHECK(learning.act(BattleAction::Skill,0,1));
     learner.changeGold(-999);CHECK(learner.gold==0);learner.changeGold(50);CHECK(learner.gold==50);
+    WeaponRecord sword;sword.id=1;sword.name="Sword";sword.bonus[2]=10;db.weapons.push_back(sword);
+    WeaponRecord axe;axe.id=2;axe.name="Axe";axe.bonus[2]=20;db.weapons.push_back(axe);
+    ArmorRecord helmet;helmet.id=1;helmet.name="Helmet";helmet.slot=ArmorSlot::Head;helmet.bonus[0]=50;db.armors.push_back(helmet);
+    db.actors[0].weaponId=1;
+    db.actors.push_back({2,"Mage","","",1,1,99});
+    db.skills.push_back({2,"Heal","",0,3,0,20,SkillScope::OneAlly,SkillEffect::RecoverHP});
+    db.classes[0].learnings->push_back({1,2});
+    validateDatabase(db);
+    auto field=createParty(db,{1,2});
+    CHECK(field.actors[0].weaponId==1 && field.actors[0].battler.parameters[2]==20);
+    CHECK(field.changeItem(DropKind::Weapon,2,1));
+    CHECK(field.equip(db,0,0,2) && field.count(DropKind::Weapon,2)==0 && field.count(DropKind::Weapon,1)==1);
+    CHECK(field.actors[0].battler.parameters[2]==30);
+    field.gainExperience(db,100);CHECK(field.actors[0].level==2 && field.actors[0].battler.parameters[2]==32);
+    CHECK(field.changeItem(DropKind::Weapon,2,99));CHECK(!field.equip(db,0,0,1));
+    CHECK(field.actors[0].weaponId==2 && field.count(DropKind::Weapon,1)==1);
+    CHECK(field.changeItem(DropKind::Armor,1,1));CHECK(!field.equip(db,0,1,1));
+    const auto oldHp=field.actors[0].battler.hp;
+    CHECK(field.equip(db,0,2,1) && field.actors[0].battler.parameters[0]==170 && field.actors[0].battler.hp==oldHp);
+    field.actors[0].battler.hp=10;const auto mp=field.actors[1].battler.mp;
+    CHECK(field.useSkill(db,1,2,0) && field.actors[0].battler.hp==30 && field.actors[1].battler.mp==mp-3);
+    CHECK(!field.useSkill(db,1,1,0));CHECK(field.moveActor(0,1) && field.actors[1].weaponId==2);
+    CHECK(field.equip(db,1,2,0) && field.count(DropKind::Armor,1)==1);
     std::cout<<"Battle tests passed\n";
 }

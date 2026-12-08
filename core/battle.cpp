@@ -46,6 +46,64 @@ bool Party::useItem(const Database& db,RecordId id,std::size_t target){
     if(item->consumable)changeItem(DropKind::Item,id,-1);
     return true;
 }
+namespace {
+ActorRecord equippedDefinition(const ActorRecord& def,const PartyActor& actor){
+    auto result=def;result.weaponId=actor.weaponId;result.armorIds=actor.armorIds;return result;
+}
+void updateEquipmentStats(const Database& db,const ActorRecord& def,PartyActor& actor,bool levelUp){
+    const auto old=actor.battler.parameters;
+    const auto next=actorParameters(db,equippedDefinition(def,actor),actor.level);
+    const bool alive=actor.battler.alive();
+    actor.battler.parameters=next;
+    // Equipment changes do not heal; level-up preserves the missing HP/MP.
+    if(alive)actor.battler.hp=std::clamp(actor.battler.hp+(levelUp?next[0]-old[0]:0),1,next[0]);
+    actor.battler.mp=bounded(static_cast<long long>(actor.battler.mp)+(levelUp?next[1]-old[1]:0),next[1]);
+}
+}
+bool Party::equip(const Database& db,std::size_t index,int slot,RecordId id){
+    if(index>=actors.size() || slot<0 || slot>4)return false;
+    const auto& actor=actors[index];
+    const auto* def=findActor(db,actor.battler.id);if(!def)return false;
+    const auto kind=slot==0?DropKind::Weapon:DropKind::Armor;
+    const auto old=slot==0?actor.weaponId:actor.armorIds[slot-1];
+    if(old==id)return true;
+    if(id){
+        if(count(kind,id)<1)return false;
+        if(slot==0){if(!findWeapon(db,id))return false;}
+        else{const auto* armor=findArmor(db,id);if(!armor || static_cast<int>(armor->slot)!=slot-1)return false;}
+    }
+    if(old && count(kind,old)>=maxInventoryCount)return false;
+    auto next=actor;
+    if(slot==0)next.weaponId=id;else next.armorIds[slot-1]=id;
+    updateEquipmentStats(db,*def,next,false);
+    auto items=inventory;
+    if(id){auto it=items.find({kind,id});if(--it->second==0)items.erase(it);}
+    if(old)++items[{kind,old}];
+    inventory=std::move(items);actors[index]=std::move(next);return true;
+}
+bool Party::moveActor(std::size_t from,std::size_t to){
+    if(from>=actors.size() || to>=actors.size())return false;
+    if(from<to)std::rotate(actors.begin()+from,actors.begin()+from+1,actors.begin()+to+1);
+    else if(to<from)std::rotate(actors.begin()+to,actors.begin()+from,actors.begin()+from+1);
+    return true;
+}
+bool Party::useSkill(const Database& db,std::size_t index,RecordId id,std::size_t target){
+    if(index>=actors.size())return false;
+    auto& source=actors[index].battler;const auto* skill=findSkill(db,id);
+    if(!source.alive() || !skill || source.mp<skill->mpCost || source.tp<skill->tpCost)return false;
+    const auto learned=learnedSkills(db,source.id,actors[index].level);
+    if(std::find(learned.begin(),learned.end(),id)==learned.end())return false;
+    if(skill->effect!=SkillEffect::RecoverHP && skill->effect!=SkillEffect::RecoverMP)return false;
+    for(const auto& entry:source.states)if(const auto* state=findState(db,entry.first);state && state->restriction==StateRestriction::CannotAct)return false;
+    std::vector<Battler*> selected;
+    if(skill->scope==SkillScope::User)selected.push_back(&source);
+    else if(skill->scope==SkillScope::OneAlly && target<actors.size() && actors[target].battler.alive())selected.push_back(&actors[target].battler);
+    else if(skill->scope==SkillScope::AllAllies){for(auto& a:actors)if(a.battler.alive())selected.push_back(&a.battler);}
+    if(selected.empty())return false;
+    source.mp-=skill->mpCost;source.tp-=skill->tpCost;
+    for(auto* a:selected)recover(*a,skill->effect==SkillEffect::RecoverHP?skill->power:0,skill->effect==SkillEffect::RecoverMP?skill->power:0);
+    return true;
+}
 void Party::changeGold(long long delta){gold+=std::clamp(delta,-gold,maxMoney-gold);}
 void Party::gainExperience(const Database& db,long long amount){
     if(amount<0)return;
@@ -55,10 +113,7 @@ void Party::gainExperience(const Database& db,long long amount){
         const int previous=a.level;
         while(a.level<def->maxLevel && a.exp>=100LL*a.level*a.level)++a.level;
         if(a.level!=previous){
-            const auto old=a.battler.parameters;
-            a.battler.parameters=actorParameters(db,*def,a.level);
-            if(a.battler.alive())a.battler.hp=bounded(static_cast<long long>(a.battler.hp)+a.battler.parameters[0]-old[0],a.battler.parameters[0]);
-            a.battler.mp=bounded(static_cast<long long>(a.battler.mp)+a.battler.parameters[1]-old[1],a.battler.parameters[1]);
+            updateEquipmentStats(db,*def,a,true);
         }
     }
 }
@@ -69,7 +124,7 @@ Party createParty(const Database& db,const std::vector<RecordId>& ids){
         const auto* def=findActor(db,id);
         if(!def || !seen.insert(id).second)throw std::invalid_argument("Invalid party member");
         const int level=def->initialLevel;
-        party.actors.push_back({makeBattler(id,def->name,actorParameters(db,*def,level)),level,100LL*(level-1)*(level-1)});
+        party.actors.push_back({makeBattler(id,def->name,actorParameters(db,*def,level)),level,100LL*(level-1)*(level-1),def->weaponId,def->armorIds});
     }
     return party;
 }
