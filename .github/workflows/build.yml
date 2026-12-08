@@ -1,5 +1,7 @@
 name: Build and test
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   core:
     runs-on: ubuntu-latest
@@ -17,4 +19,19 @@ jobs:
         run: cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
-      - run: build/Release/il_runtime.exe --self-test
+      - name: Stage Windows test bundle
+        shell: pwsh
+        run: ./packaging/stage-windows.ps1
+      - name: Smoke test packaged applications
+        shell: pwsh
+        run: |
+          $runtime = Start-Process -FilePath "$PWD/dist/RPG-Maker-IL/il_runtime.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($runtime.ExitCode -ne 0) { throw "Runtime smoke test failed: $($runtime.ExitCode)" }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $editor = Start-Process -FilePath "$PWD/dist/RPG-Maker-IL/il_editor.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($editor.ExitCode -ne 0) { throw "Editor smoke test failed: $($editor.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RPG-Maker-IL-Windows-x64-test
+          path: dist/RPG-Maker-IL/
+          if-no-files-found: error

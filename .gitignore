@@ -1,4 +1,6 @@
 /build/
+/build-core/
+/dist/
 /out/
 /vcpkg_installed/
 CMakeUserPresets.json
