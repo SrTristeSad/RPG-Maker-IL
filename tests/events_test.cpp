@@ -118,5 +118,10 @@ int main(){
     trade.tick(1000);CHECK(trade.message.empty());CHECK(trade.finishShop() && trade.message=="Thanks");
     merchant.pages[0].trigger=EventTrigger::Parallel;rejected=false;
     try{validateEvents({merchant},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    EventSequence resetSeq;resetSeq.rewardHandler=[](const EventCommand&){return true;};
+    resetSeq.state.switches[1]=true;resetSeq.state.variables[1]=10;
+    resetSeq.message="Pending";resetSeq.waitMs=100;resetSeq.battleRequest=BattleRequest{1,1};
+    resetSeq.reset();
+    CHECK(!resetSeq.active() && !resetSeq.state.switches[1] && resetSeq.state.variables[1]==0 && static_cast<bool>(resetSeq.rewardHandler));
     std::cout<<"Event tests passed\n";
 }

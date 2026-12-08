@@ -204,6 +204,11 @@ const MapEvent* actionEvent(const std::vector<MapEvent>& events,MapId map,Cell c
 bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell c,const GameState& s) noexcept {
     const auto* e=eventAt(events,map,c);return e && eventSolid(*e,s);
 }
+void EventSequence::reset(){
+    gameState()=GameState{};
+    message.clear();transfer.reset();choices.clear();waitMs=0;
+    battleRequest.reset();shopRequest.reset();commands_.clear();cursor_=0;event_=0;choiceVariable_=0;
+}
 void EventSequence::begin(const MapEvent& event) {
     if(active())return;
     if(event.pages.empty())commands_=legacyPage(event).commands;

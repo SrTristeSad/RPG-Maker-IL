@@ -94,6 +94,7 @@ struct EventSequence {
     bool choose(std::size_t index);
     void tick(int elapsedMs);
     bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || shopRequest.has_value() || cursor_<commands_.size();}
+    void reset(); // reset session and interpreter, retaining callbacks
     void begin(const MapEvent& event);
     void advance();
     void dismissMessage() {message.clear();advance();}

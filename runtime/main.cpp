@@ -226,6 +226,50 @@ void renderShop(SDL_Renderer* r,const il::ShopRequest& request,const ShopMenu& m
         line(24,462,"Quantity: "+std::to_string(menu.quantity)+" / "+std::to_string(maximum)+" | Total: "+std::to_string(static_cast<long long>(menu.quantity)*price));}
     line(24,510,menu.notice);line(24,viewH-32,"Up/Down: select | Left/Right: quantity | Enter: trade | Esc: close");require(SDL_RenderPresent(r));
 }
+enum class Screen { Title, Continue, Options, Play, GameOver, ReturnTitle };
+struct FrontMenu {
+    Screen screen=Screen::Title;
+    Screen optionsReturn=Screen::Title;
+    int selected=0;
+    bool fullscreen=false;
+    std::string notice;
+    void show(Screen next){screen=next;selected=0;notice.clear();}
+};
+void frontLine(SDL_Renderer* r,float x,float y,const std::string& text){
+    std::string ascii;for(unsigned char ch:text){if((ch&0xc0)==0x80)continue;ascii+=ch>=32 && ch<127?static_cast<char>(ch):'?';}
+    if(ascii.size()>94)ascii.resize(94);
+    require(SDL_SetRenderDrawColor(r,245,245,245,255));require(SDL_RenderDebugText(r,x,y,ascii.c_str()));
+}
+void renderFront(SDL_Renderer* r,const FrontMenu& menu,const il::ProjectDocument& doc,const std::array<bool,3>& available){
+    require(SDL_SetRenderDrawColor(r,22,32,48,255));require(SDL_RenderClear(r));
+    solid(r,{0,0,viewW,194},32,48,70);
+    solid(r,{0,194,viewW,3},96,120,150);
+    const auto title=menu.screen==Screen::GameOver?std::string("GAME OVER"):doc.project.title;
+    const auto titleWidth=std::min<std::size_t>(title.size(),90)*8.0f;
+    frontLine(r,(viewW-titleWidth)/2,94,title);
+    std::vector<std::string> labels;
+    switch(menu.screen){
+        case Screen::Title:labels={"New Game","Continue","Options","Quit"};break;
+        case Screen::Continue:
+            for(std::size_t i=0;i<available.size();++i)labels.push_back("Slot "+std::to_string(i+1)+(available[i]?" - Saved game":" - Empty"));
+            labels.push_back("Back");break;
+        case Screen::Options:labels={std::string("Fullscreen: ")+(menu.fullscreen?"ON":"OFF"),
+            std::string("Enemy HP bars: ")+(doc.database.system.showEnemyHP?"ON":"OFF"),"Back"};break;
+        case Screen::GameOver:labels={"Return to Title","Quit"};break;
+        case Screen::ReturnTitle:labels={"Cancel","Return to Title (unsaved progress will be lost)"};break;
+        default:break;
+    }
+    const float width=480,x=(viewW-width)/2.f;
+    for(std::size_t i=0;i<labels.size();++i){
+        const float y=234+i*50.f;
+        const bool active=static_cast<int>(i)==menu.selected;
+        solid(r,{x,y,width,42},active?66:35,active?89:47,active?117:65);
+        frontLine(r,x+18,y+17,(active?"> ":"  ")+labels[i]);
+    }
+    frontLine(r,24,viewH-64,menu.notice);
+    frontLine(r,24,viewH-30,"Up / Down: Select   Enter: Confirm   Esc: Back");
+    require(SDL_RenderPresent(r));
+}
 enum class FieldMode { Status, Item, Skill, Equip, Formation, Save, Load };
 struct FieldMenu {
     bool open=false;
@@ -304,7 +348,7 @@ void renderField(SDL_Renderer* r,const FieldMenu& menu,const il::Party& party,co
         }
     }else line(24,208,"No party members.");
     line(24,viewH-64,menu.notice);
-    line(24,viewH-32,"1-4: actor | Up/Down: list | Tab / Esc: close");
+    line(24,viewH-32,"1-4: actor | Up/Down: list | F9: Title | F10: Options | Tab/Esc: close");
     require(SDL_RenderPresent(r));
 }
 enum class BattleMenu { Attack, Skill, Item };
@@ -417,6 +461,7 @@ int main(int argc,char** argv){
         std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(rawRenderer,SDL_DestroyRenderer);
         require(created);
         require(SDL_SetRenderDrawBlendMode(renderer.get(),SDL_BLENDMODE_BLEND));
+        require(SDL_SetRenderLogicalPresentation(renderer.get(),viewW,viewH,SDL_LOGICAL_PRESENTATION_LETTERBOX));
         Textures textures;textures.load(renderer.get(),document.sheets);
         auto character=loadCharacter(renderer.get(),document.characterPng);
         const auto characterSize=document.characterPng.empty()?il::SheetSize{}:il::characterSheetSize(document.characterPng);
@@ -432,6 +477,10 @@ int main(int argc,char** argv){
             if(!passable)throw std::runtime_error("Configured player start is blocked");
             player.emplace(cell);
         } else if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
+        const auto originalMap=mapId;
+        const auto originalPlayer=player;
+        std::map<il::EventId,il::Cell> originalEventPositions;
+        for(const auto& e:document.events)originalEventPositions.emplace(e.id,e.cell);
         il::EventSequence sequence(nullptr,&document.commonEvents,il::runLuaScript);
         il::ParallelEvents parallel(sequence.state,&document.commonEvents);
         il::NpcRoutes routes;
@@ -495,10 +544,46 @@ int main(int argc,char** argv){
         }
         FieldMenu field;ShopMenu shop;bool shopOpen=false;
         const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
+        FrontMenu front;
+        // F12 editor launch supplies a map ID and bypasses the title for fast testing.
+        if(smoke || argc!=2)front.show(Screen::Play);
+        auto loadSlot=[&](std::size_t slot){
+            auto loaded=il::readSave(savePath(slot),document);
+            const auto* destination=findMap(loaded.position.map);
+            for(auto& e:document.events)e.cell=loaded.eventPositions.at(e.id);
+            sequence.reset();party=std::move(loaded.party);sequence.state=std::move(loaded.state);
+            mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
+            parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
+            battle.reset();battleAnimation.clear();eventBattle=false;randomBattle=false;shopOpen=false;shop=ShopMenu{};
+        };
+        auto newGame=[&]{
+            battle.reset();battleAnimation.clear();eventBattle=false;randomBattle=false;
+            shopOpen=false;shop=ShopMenu{};field=FieldMenu{};
+            for(auto& e:document.events)e.cell=originalEventPositions.at(e.id);
+            sequence.reset();parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
+            mapId=originalMap;map=findMap(mapId);player=originalPlayer;
+            party=il::createParty(document.database,startingActors);party.changeGold(document.database.system.startingGold);
+            front.show(Screen::Play);
+        };
+        const auto slotsAvailable=[&]{
+            std::array<bool,3> slots{};
+            if(argc>=2 && !smoke)for(std::size_t i=0;i<slots.size();++i){
+                std::error_code error;slots[i]=std::filesystem::is_regular_file(savePath(i),error);
+            }
+            return slots;
+        };
+        if(smoke){
+            front.show(Screen::Title);renderFront(renderer.get(),front,document,{});
+            front.show(Screen::Continue);renderFront(renderer.get(),front,document,{});
+            front.show(Screen::Options);renderFront(renderer.get(),front,document,{});
+            front.show(Screen::GameOver);renderFront(renderer.get(),front,document,{});
+            newGame();
+            if(mapId!=originalMap || !player || player->cell().x!=0 || sequence.state.switches[1] || party.gold!=document.database.system.startingGold)return 13;
+        }
         bool running=true;
         auto last=SDL_GetTicks();
         do{
-            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;int menuMode=-1,menuMove=0,fieldMode=-1,fieldMove=0;bool toggleField=false,escape=false,shopBuy=false,shopSell=false;
+            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;int menuMode=-1,menuMove=0,fieldMode=-1,fieldMove=0;bool toggleField=false,escape=false,shopBuy=false,shopSell=false,returnTitle=false,showOptions=false;
             while(SDL_PollEvent(&event)){
                 if(event.type==SDL_EVENT_QUIT)running=false;
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key==SDLK_ESCAPE)escape=true;
@@ -510,6 +595,7 @@ int main(int argc,char** argv){
                         case SDLK_UP:menuMove=-1;break;case SDLK_DOWN:menuMove=1;break;
                         case SDLK_LEFT:fieldMove=-1;break;case SDLK_RIGHT:fieldMove=1;break;
                         case SDLK_TAB:toggleField=true;break;
+                        case SDLK_F9:returnTitle=true;break;case SDLK_F10:showOptions=true;break;
                         case SDLK_F1:fieldMode=0;break;case SDLK_F2:fieldMode=1;break;case SDLK_F3:fieldMode=2;break;case SDLK_F4:fieldMode=3;break;case SDLK_F5:fieldMode=4;break;case SDLK_F6:fieldMode=5;break;case SDLK_F7:fieldMode=6;break;
                         default:break;
                     }
@@ -518,8 +604,57 @@ int main(int argc,char** argv){
             }
             const auto now=SDL_GetTicks();
             const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
-            if(escape && !field.open && !sequence.shopRequest)running=false;
             if(!running)break;
+            if(front.screen!=Screen::Play){
+                const auto available=slotsAvailable();
+                int maxSelection=0;
+                switch(front.screen){
+                    case Screen::Title:case Screen::Continue:maxSelection=3;break;
+                    case Screen::Options:maxSelection=2;break;
+                    case Screen::GameOver:case Screen::ReturnTitle:maxSelection=1;break;
+                    default:break;
+                }
+                if(menuMove){front.selected=std::clamp(front.selected+menuMove,0,maxSelection);front.notice.clear();}
+                if(escape){
+                    if(front.screen==Screen::Title)running=false;
+                    else if(front.screen==Screen::Options)front.show(front.optionsReturn);
+                    else if(front.screen==Screen::ReturnTitle)front.show(Screen::Play);
+                    else front.show(Screen::Title);
+                }else if(action){
+                    const int selected=front.selected;
+                    switch(front.screen){
+                        case Screen::Title:
+                            if(selected==0)newGame();
+                            else if(selected==1)front.show(Screen::Continue);
+                            else if(selected==2){front.optionsReturn=Screen::Title;front.show(Screen::Options);}
+                            else running=false;
+                            break;
+                        case Screen::Continue:
+                            if(selected==3)front.show(Screen::Title);
+                            else if(!available[selected])front.notice="This slot is empty.";
+                            else try{loadSlot(static_cast<std::size_t>(selected));field=FieldMenu{};front.show(Screen::Play);}
+                                 catch(const std::exception& error){front.notice=error.what();}
+                            break;
+                        case Screen::Options:
+                            if(selected==0){
+                                if(SDL_SetWindowFullscreen(window.get(),!front.fullscreen))front.fullscreen=!front.fullscreen;
+                                else front.notice=SDL_GetError();
+                            }else if(selected==1)document.database.system.showEnemyHP=!document.database.system.showEnemyHP;
+                            else front.show(front.optionsReturn);
+                            break;
+                        case Screen::GameOver:if(selected==0)front.show(Screen::Title);else running=false;break;
+                        case Screen::ReturnTitle:if(selected==0)front.show(Screen::Play);else{field=FieldMenu{};front.show(Screen::Title);}break;
+                        default:break;
+                    }
+                }
+                if(running && front.screen!=Screen::Play)renderFront(renderer.get(),front,document,available);
+                last=now;if(!smoke)SDL_Delay(16);continue;
+            }
+            if(escape && !field.open && !sequence.shopRequest){
+                if(!battle && !sequence.active() && player && !player->moving() && !pendingEncounter){field.open=true;escape=false;}
+                else if(!battle && !sequence.active() && !player)front.show(Screen::Title);
+            }
+            if(front.screen!=Screen::Play){last=now;continue;}
             if(!battle && sequence.shopRequest){
                 if(!shopOpen){shop=ShopMenu{};shopOpen=true;}
                 if(escape){shopOpen=false;sequence.finishShop();last=now;continue;}
@@ -543,6 +678,8 @@ int main(int argc,char** argv){
             if(field.open && (escape || toggleField)){field.open=false;field.confirm=false;last=now;continue;}
             if(toggleField && !battle && !sequence.active() && !pendingEncounter && player && !player->moving()){field.open=true;field.notice.clear();}
             if(field.open){
+                if(returnTitle){front.show(Screen::ReturnTitle);last=now;continue;}
+                if(showOptions){front.optionsReturn=Screen::Play;front.show(Screen::Options);last=now;continue;}
                 if(fieldMode>=0){field.mode=static_cast<FieldMode>(fieldMode);field.selection=0;field.notice.clear();field.confirm=false;}
                 if(field.mode==FieldMode::Save || field.mode==FieldMode::Load){
                     if(menuMove){field.selection=static_cast<std::size_t>(std::clamp(static_cast<int>(field.selection)+menuMove,0,2));field.confirm=false;field.notice.clear();}
@@ -557,13 +694,7 @@ int main(int argc,char** argv){
                                     il::writeSave(path,document,il::captureGame(document,*player,mapId,party,sequence.state));
                                     field.notice="Game saved.";
                                 }else{
-                                    auto loaded=il::readSave(path,document);
-                                    const auto* destination=findMap(loaded.position.map);
-                                    // All validation and allocations are complete before replacing live state.
-                                    for(auto& e:document.events)e.cell=loaded.eventPositions.at(e.id);
-                                    party=std::move(loaded.party);sequence.state=std::move(loaded.state);
-                                    mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
-                                    parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
+                                    loadSlot(field.selection);
                                     field.actor=0;field.notice="Game loaded.";
                                 }
                             }catch(const std::exception& error){field.notice=error.what();}
@@ -626,7 +757,7 @@ int main(int argc,char** argv){
                         const bool won=battle->result()==il::BattleResult::Victory;
                         battle.reset();
                         if(eventBattle)sequence.finishBattle(won?1:2);
-                        else if(!won && randomBattle)running=false;
+                        else if(!won && randomBattle)front.show(Screen::GameOver);
                         else if(!won){party=il::createParty(document.database,startingActors);party.changeGold(document.database.system.startingGold);}
                         eventBattle=false;randomBattle=false;
                     }
@@ -679,12 +810,14 @@ int main(int argc,char** argv){
                     if(document.database.system.encountersEnabled && !sequence.active() && !party.actors.empty())pendingEncounter=encounterClock.step(document.encounters,mapId,map->region(player->cell().x,player->cell().y));
                 }
                 sequence.tick(elapsed);
+                bool autorunStarted=false;
                 if(!sequence.active() && !player->moving()){
                     for(const auto& e:document.events)if(e.map==mapId && il::eventTriggered(e,sequence.state,il::EventTrigger::Autorun)){
-                        sequence.begin(e);break;
+                        sequence.begin(e);autorunStarted=true;break;
                     }
                 }
-                const bool busy=sequence.active();
+                const bool busy=sequence.active() || autorunStarted;
+                if(autorunStarted){action=false;choice=-1;}
                 if(choice>=0 && !sequence.choices.empty())sequence.choose(static_cast<std::size_t>(choice));
                 if(choice<0 && action && !sequence.message.empty())sequence.dismissMessage();
                 else if(action && !busy && !player->moving())
