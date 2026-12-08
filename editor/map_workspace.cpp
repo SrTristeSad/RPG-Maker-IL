@@ -1,4 +1,5 @@
 #include "map_workspace.hpp"
+#include "autotile.hpp"
 #include <QAction>
 #include <QActionGroup>
 #include <QColor>
@@ -61,6 +62,20 @@ bool drawImported(QPainter& p,const QRect& rect,il::TileId id,const MapWorkspace
     p.drawImage(rect,image,QRect(x,y,il::tilesetTileSize,il::tilesetTileSize));
     return true;
 }
+bool drawA2(QPainter& p,const QRect& dest,il::TileId id,std::uint8_t mask,const MapWorkspace::SheetImages& sheets) {
+    if (!il::isA2Tile(id) || sheets[il::a2SheetSlot].isNull()) return false;
+    const auto& image=sheets[il::a2SheetSlot];
+    const auto quarters=il::a2SourceRects(id,mask);
+    const int halfW=dest.width()/2,halfH=dest.height()/2;
+    for (int i=0;i<4;++i) {
+        const auto& src=quarters[i];
+        const int col=i%2,row=i/2;
+        p.drawImage(QRect(dest.x()+col*halfW,dest.y()+row*halfH,
+                         col?dest.width()-halfW:halfW,row?dest.height()-halfH:halfH),
+                    image,QRect(src.x,src.y,src.width,src.height));
+    }
+    return true;
+}
 enum class Tool { Pencil, Rectangle, Ellipse, Fill };
 }
 
@@ -98,15 +113,21 @@ protected:
         for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x) {
             QRect r(x*pixels,y*pixels,pixels,pixels);
             p.fillRect(r,((x+y)%2) ? QColor(218,218,218) : QColor(238,238,238));
-            auto stack=il::readTileStack(grid,x,y);
-            if (const auto value=preview(x,y)) {
-                if (layer==il::automaticLayer) stack=il::automaticPlacement(stack,*value);
-                else stack[layer]=*value;
-            }
+            auto stack=visibleStack(x,y);
             for (int z=0;z<il::MapGrid::layerCount;++z) {
                 const auto id=stack[z];
                 p.setOpacity(layer==il::automaticLayer || z==layer ? 1.0 : 0.45);
-                if (!sheets || !drawImported(p,r,id,*sheets)) drawTile(p,r,id);
+                bool drawn=false;
+                if (sheets && il::isA2Tile(id)) {
+                    std::array<il::TileId,8> neighbors{};
+                    for (std::size_t i=0;i<neighbors.size();++i) {
+                        const int nx=x+il::neighborDx[i],ny=y+il::neighborDy[i];
+                        if (grid.contains(nx,ny,z)) neighbors[i]=visibleStack(nx,ny)[z];
+                    }
+                    drawn=drawA2(p,r,id,il::floorMaskFrom(id,neighbors),*sheets);
+                }
+                if (!drawn && sheets) drawn=drawImported(p,r,id,*sheets);
+                if (!drawn) drawTile(p,r,id);
             }
             p.setOpacity(1.0);
             p.setPen(QColor(0,0,0,45));
@@ -187,6 +208,14 @@ private:
     std::map<std::pair<int,int>,il::TileId> stroke;
     QPoint cellAt(QPointF pos) const { return QPoint(static_cast<int>(std::floor(pos.x()/pixels)),static_cast<int>(std::floor(pos.y()/pixels))); }
     bool inside(QPoint c) const { return editor && editor->grid().contains(c.x(),c.y(),layer==il::automaticLayer?0:layer); }
+    il::TileStack visibleStack(int x,int y) const {
+        auto stack=il::readTileStack(editor->grid(),x,y);
+        if (const auto value=preview(x,y)) {
+            if (layer==il::automaticLayer) stack=il::automaticPlacement(stack,*value);
+            else stack[layer]=*value;
+        }
+        return stack;
+    }
     std::optional<il::TileId> preview(int x,int y) const {
         if (!dragging) return {};
         if (tool==Tool::Pencil) {
@@ -287,16 +316,17 @@ void MapWorkspace::setSheets(SheetImages images) {
     canvas_->cancelStroke();
     sheets_=std::move(images);
     for (int t=0;t<5;++t) rebuildPalette(t);
-    pickBrush(1);
+    pickBrush(sheets_[il::a2SheetSlot].isNull()?1:il::a2TileBase);
     canvas_->update();
 }
 void MapWorkspace::rebuildPalette(int tab) {
     auto* palette=qobject_cast<QTableWidget*>(tabs_->widget(tab));
     const QSignalBlocker blocker(palette);
     palette->clear();
-    const QImage image=tab>0 ? sheets_[tab-1] : QImage{};
-    const int cols=image.isNull()?4:image.width()/48;
-    const int rows=image.isNull()?6:image.height()/48;
+    const QImage image=tab>0 ? sheets_[tab-1] : sheets_[il::a2SheetSlot];
+    const bool a2=tab==0 && !image.isNull();
+    const int cols=a2?8:image.isNull()?4:image.width()/48;
+    const int rows=a2?4:image.isNull()?6:image.height()/48;
     const int offset=tab>0?1:0;
     palette->setColumnCount(cols);
     palette->setRowCount(rows+offset);
@@ -304,7 +334,7 @@ void MapWorkspace::rebuildPalette(int tab) {
         QPixmap pix(36,36); pix.fill(QColor(240,240,240));
         QPainter p(&pix);
         if (!id) {p.setPen(Qt::darkGray);p.drawLine(0,0,35,35);p.drawLine(0,35,35,0);}
-        else if (!drawImported(p,pix.rect(),id,sheets_)) drawTile(p,pix.rect(),id);
+        else if (!drawA2(p,pix.rect(),id,255,sheets_) && !drawImported(p,pix.rect(),id,sheets_)) drawTile(p,pix.rect(),id);
         p.end();
         auto* item=new QTableWidgetItem(QIcon(pix),QString());
         item->setToolTip(QString::number(id));
@@ -313,7 +343,7 @@ void MapWorkspace::rebuildPalette(int tab) {
     };
     if (offset) add(0,0,0);
     for (int y=0;y<rows;++y) for (int x=0;x<cols;++x) {
-        const auto id=image.isNull()?static_cast<il::TileId>(tab*24+y*cols+x+1):
+        const auto id=a2?il::a2TileBase+y*8+x:image.isNull()?static_cast<il::TileId>(tab*24+y*cols+x+1):
             il::importedTileBase+(tab-1)*il::importedTilesPerSheet+y*16+x;
         if (image.isNull() && tab==1 && y==0 && x==0) continue; // preserve old placeholder ID mapping
         add(y+offset,x,id);

@@ -29,6 +29,14 @@ int main() {
     doc.sheets[0]=header;
     CHECK(il::pngSheetSize(header).width==96 && il::pngSheetSize(header).height==48);
     CHECK(rejects([&]{ il::pngSheetSize("not png"); }));
+    auto a2=header;
+    a2.replace(16,8,std::string("\0\0\x03\0\0\0\x02\x40",8));
+    doc.sheets[il::a2SheetSlot]=a2;
+    CHECK(il::pngSheetSize(a2).width==768 && il::pngSheetSize(a2).height==576);
+    il::validateSheets(doc.sheets);
+    doc.sheets[il::a2SheetSlot]=header;
+    CHECK(rejects([&]{il::validateSheets(doc.sheets);}));
+    doc.sheets[il::a2SheetSlot]=a2;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);

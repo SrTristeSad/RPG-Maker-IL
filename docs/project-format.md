@@ -24,3 +24,5 @@ be added in later stages. No editor menu is connected to this API yet.
 nlohmann-json is used for JSON parsing, through CMake/vcpkg.
 
 Optional `tilesets` contains four hex-encoded PNG byte strings for tabs B–E. Missing field means four empty slots. Core checks PNG signature, IHDR and dimensions, and Qt checks actual decoding. Combined PNG size is limited to 2 MiB. The internal ID layout is described in map-workspace.md.
+
+The optional `a2Tileset` field is a hex-encoded 768 x 576 PNG. It shares the same combined 2 MiB PNG budget. Existing B–E arrays still have four entries; missing A2 means no A2 sheet. Older editors may ignore and drop the A2 field on save; do not use an older editor to resave A2 projects.

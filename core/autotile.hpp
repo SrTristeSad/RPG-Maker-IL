@@ -9,6 +9,10 @@ enum Neighbor : std::uint8_t {
 };
 // Diagonals count only when both adjacent cardinal neighbors connect.
 std::uint8_t normalizeFloorMask(std::uint8_t mask) noexcept;
+// Ordered N,E,S,W,NE,SE,SW,NW; zero means absent.
+std::uint8_t floorMaskFrom(TileId center,const std::array<TileId,8>& neighbors) noexcept;
+constexpr std::array<int,8> neighborDx{0,1,0,-1,1,1,-1,-1};
+constexpr std::array<int,8> neighborDy{-1,0,1,0,-1,1,1,-1};
 std::uint8_t floorMask(const MapGrid& map,int x,int y,int layer);
 enum class CornerShape { Interior, Concave, HorizontalEdge, VerticalEdge, Convex };
 struct FloorQuarter {

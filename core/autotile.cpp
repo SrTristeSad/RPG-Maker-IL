@@ -9,18 +9,21 @@ std::uint8_t normalizeFloorMask(std::uint8_t mask) noexcept {
     if ((mask&(North|West))!=(North|West)) mask &= ~NorthWest;
     return mask;
 }
+std::uint8_t floorMaskFrom(TileId center,const std::array<TileId,8>& neighbors) noexcept {
+    if (!center) return 0;
+    std::uint8_t mask=0;
+    for (std::size_t i=0;i<neighbors.size();++i)
+        if (neighbors[i]==center) mask|=static_cast<std::uint8_t>(1u<<i);
+    return normalizeFloorMask(mask);
+}
 std::uint8_t floorMask(const MapGrid& map,int x,int y,int layer) {
     const auto id=map.tile(x,y,layer);
-    if (!id) return 0;
-    constexpr std::array<int,8> dx{0,1,0,-1,1,1,-1,-1};
-    constexpr std::array<int,8> dy{-1,0,1,0,-1,1,1,-1};
-    std::uint8_t mask=0;
-    for (int i=0;i<8;++i) {
-        const int nx=x+dx[i],ny=y+dy[i];
-        if (map.contains(nx,ny,layer) && map.tile(nx,ny,layer)==id)
-            mask |= static_cast<std::uint8_t>(1u<<i);
+    std::array<TileId,8> neighbors{};
+    for (std::size_t i=0;i<neighbors.size();++i) {
+        const int nx=x+neighborDx[i],ny=y+neighborDy[i];
+        if (map.contains(nx,ny,layer)) neighbors[i]=map.tile(nx,ny,layer);
     }
-    return normalizeFloorMask(mask);
+    return floorMaskFrom(id,neighbors);
 }
 std::array<FloorQuarter,4> floorQuarters(std::uint8_t mask) noexcept {
     mask=normalizeFloorMask(mask);

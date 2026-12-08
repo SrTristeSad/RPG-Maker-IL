@@ -104,7 +104,8 @@ std::string encodeProject(const ProjectDocument& d) {
         {"layers",std::move(layers)}
     };
     Json sheets=Json::array();
-    for (const auto& sheet:d.sheets) sheets.push_back(toHex(sheet));
+    for (std::size_t i=0;i<a2SheetSlot;++i) sheets.push_back(toHex(d.sheets[i]));
+    if (!d.sheets[a2SheetSlot].empty()) root["a2Tileset"]=toHex(d.sheets[a2SheetSlot]);
     root["tilesets"]=std::move(sheets);
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
@@ -146,12 +147,13 @@ ProjectDocument decodeProject(std::string_view text) {
     TilesetSheets sheets{};
     if (root.contains("tilesets")) {
         const auto& encoded=root.at("tilesets");
-        if (!encoded.is_array() || encoded.size()!=sheets.size())
+        if (!encoded.is_array() || encoded.size()!=a2SheetSlot)
             throw std::invalid_argument("Expected four tileset slots");
-        for (std::size_t i=0;i<sheets.size();++i)
+        for (std::size_t i=0;i<a2SheetSlot;++i)
             sheets[i]=fromHex(encoded.at(i).get_ref<const std::string&>());
-        validateSheets(sheets);
     }
+    if (root.contains("a2Tileset")) sheets[a2SheetSlot]=fromHex(root.at("a2Tileset").get_ref<const std::string&>());
+    validateSheets(sheets);
     return {std::move(p),std::move(map),std::move(sheets)};
 }
 

@@ -1,5 +1,6 @@
 #include "map_edit.hpp"
 #include "tileset.hpp"
+#include "autotile.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -19,7 +20,7 @@ TileId floodTarget(const MapGrid& grid,int x,int y,int layer,TileId brush) {
 }
 bool isGroundTile(TileId tile) noexcept {
     // Current A placeholder IDs; imported B-E and other existing IDs are upper.
-    return tile>=1 && tile<=24;
+    return (tile>=1 && tile<=24) || isA2Tile(tile);
 }
 TileStack readTileStack(const MapGrid& map,int x,int y) {
     TileStack stack{};

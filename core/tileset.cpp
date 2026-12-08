@@ -21,11 +21,14 @@ SheetSize pngSheetSize(std::string_view png) {
 }
 void validateSheets(const TilesetSheets& sheets) {
     std::size_t total=0;
-    for (const auto& sheet:sheets) {
+    for (std::size_t i=0;i<sheets.size();++i) {
+        const auto& sheet=sheets[i];
         if (sheet.empty()) continue;
         if (sheet.size()>maxTilesetBytes-total)
             throw std::invalid_argument("Combined PNG size exceeds 2 MiB");
-        pngSheetSize(sheet);
+        const auto size=pngSheetSize(sheet);
+        if (i==a2SheetSlot && (size.width!=768 || size.height!=576))
+            throw std::invalid_argument("A2 PNG must be 768 x 576 pixels");
         total+=sheet.size();
     }
 }

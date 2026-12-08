@@ -1,4 +1,5 @@
 #include "project_io.hpp"
+#include "autotile.hpp"
 #include "map_workspace.hpp"
 #include <QApplication>
 #include <QMainWindow>
@@ -113,7 +114,16 @@ public:
             if (!buffer.open(QIODevice::WriteOnly) || !sheet.save(&buffer,"PNG")) return false;
             buffer.close();
             document_->sheets[0]=std::string(png.constData(),static_cast<std::size_t>(png.size()));
+            QImage a2(768,576,QImage::Format_ARGB32);
+            a2.fill(Qt::blue);
+            QByteArray a2png;
+            QBuffer a2buffer(&a2png);
+            if (!a2buffer.open(QIODevice::WriteOnly) || !a2.save(&a2buffer,"PNG")) return false;
+            a2buffer.close();
+            document_->sheets[il::a2SheetSlot]=std::string(a2png.constData(),static_cast<std::size_t>(a2png.size()));
             workspace_->setSheets(MapWorkspace::decodeSheets(document_->sheets));
+            if (!edits_->rectangle(2,2,4,4,il::automaticLayer,il::a2TileBase)) return false;
+            if (il::floorMask(edits_->grid(),3,3,0)!=255) return false;
             if (!edits_->apply({{1,1,3,il::importedTileBase+1}})) return false;
             workspace_->notifyChange();
             if (!undo_->isEnabled()) return false;
@@ -124,7 +134,7 @@ public:
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if (dirty_ || document_->project.title != "Smoke test" ||
-                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty()) return false;
+                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase) return false;
             try {
                 readDocument(QDir(temp.path()).filePath(QStringLiteral("missing.ilproject")));
                 return false;
@@ -265,11 +275,11 @@ private:
     void importTileset() {
         if (!document_) return;
         bool ok=false;
-        const QStringList slotsList{"B","C","D","E"};
+        const QStringList slotsList{"B","C","D","E","A2 (Ground)"};
         const auto selected=QInputDialog::getItem(this,"Import Tileset","Tileset tab:",slotsList,0,false,&ok);
         if (!ok) return;
         const int slot=slotsList.indexOf(selected);
-        if (slot<0 || slot>=4) return;
+        if (slot<0 || slot>=static_cast<int>(il::TilesetSheets{}.size())) return;
         const auto path=QFileDialog::getOpenFileName(this,"Import Tileset PNG",{}, "PNG image (*.png)");
         if (path.isEmpty()) return;
         try {
@@ -277,7 +287,7 @@ private:
             if (!file.open(QIODevice::ReadOnly) || file.size()>static_cast<qint64>(il::maxTilesetBytes))
                 throw std::runtime_error("Cannot read PNG or file exceeds 2 MiB");
             const auto bytes=file.read(static_cast<qint64>(il::maxTilesetBytes)+1);
-            if (file.error()!=QFileDevice::NoError || !file.atEnd())
+            if (bytes.isEmpty() || file.error()!=QFileDevice::NoError || !file.atEnd())
                 throw std::runtime_error("Cannot read complete PNG");
             auto next=document_->sheets;
             next[slot]=std::string(bytes.constData(),static_cast<std::size_t>(bytes.size()));
