@@ -114,7 +114,7 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
                 }
             }
         }
-        if(pass==0)for(const auto& e:events)if(e.map==mapId && e.solid){
+        if(pass==0)for(const auto& e:events)if(e.map==mapId && il::eventSolid(e,sequence.state)){
             const float x=e.cell.x*48-camera.x,y=e.cell.y*48-camera.y;
             solid(r,{x+12,y+16,24,28},80,145,180);solid(r,{x+15,y+3,18,18},220,184,145);
         }
@@ -170,6 +170,11 @@ il::ProjectDocument sampleProject(){
     for(int y=0;y<5;++y)for(int x=0;x<5;++x)d.maps.back().grid.setTile(x,y,0,1);
     d.nextMapId=3;
     d.events.push_back({2,1,{1,1},"Door",il::EventTrigger::Touch,false,"",il::PlayerStart{2,{0,0}}});
+    il::EventPage guide=il::legacyPage(d.events[0]);
+    guide.commands.push_back({il::CommandKind::Switch,"",{},1,1});
+    il::EventPage second;second.switchId=1;second.commands.push_back({il::CommandKind::Text,"Welcome again!"});
+    d.events[0].pages={guide,second};
+    d.events[0].message.clear();
     return d;
 }
 }
@@ -219,8 +224,8 @@ int main(int argc,char** argv){
             if(!player || !player->step(*map,document.properties,il::Direction::Right))return 5;
             player->update(1.0f);
             if(player->cell().x!=1 || player->moving())return 6;
-            const auto* guide=il::actionEvent(document.events,mapId,player->cell(),player->facing());
-            if(!guide || !il::eventBlocks(document.events,mapId,{2,0}))return 7;
+            const auto* guide=il::actionEvent(document.events,mapId,player->cell(),player->facing(),sequence.state);
+            if(!guide || !il::eventBlocks(document.events,mapId,{2,0},sequence.state))return 7;
             sequence.begin(*guide);
             if(sequence.message!="Welcome!")return 8;
         }
@@ -229,13 +234,14 @@ int main(int argc,char** argv){
             bool passable=false;
             for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
                 if(il::tilePassable(*destination,document.properties,target.cell.x,target.cell.y,dir))passable=true;
-            if(!passable || il::eventBlocks(document.events,target.map,target.cell)){
+            if(!passable || il::eventBlocks(document.events,target.map,target.cell,sequence.state)){
                 sequence.message="Transfer destination is blocked.";return;
             }
             mapId=target.map;map=destination;player.emplace(target.cell);
         };
         if(smoke){
             sequence.dismissMessage();
+            if(!sequence.state.switches[1])return 11;
             const auto* door=il::eventAt(document.events,mapId,{1,1});
             if(!door)return 9;
             sequence.begin(*door);
@@ -256,12 +262,13 @@ int main(int argc,char** argv){
                 const bool wasMoving=player->moving();
                 player->update(std::min(0.1f,static_cast<float>(now-last)/1000.f));
                 if(wasMoving && !player->moving()){
-                    if(const auto* e=il::eventAt(document.events,mapId,player->cell());e && e->trigger==il::EventTrigger::Touch)sequence.begin(*e);
+                    if(const auto* e=il::eventAt(document.events,mapId,player->cell());e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
                 }
+                sequence.advance();
                 const bool busy=sequence.active();
                 if(action && !sequence.message.empty())sequence.dismissMessage();
                 else if(action && !busy && !player->moving())
-                    if(const auto* e=il::actionEvent(document.events,mapId,player->cell(),player->facing()))sequence.begin(*e);
+                    if(const auto* e=il::actionEvent(document.events,mapId,player->cell(),player->facing(),sequence.state))sequence.begin(*e);
                 if(auto target=sequence.takeTransfer())transfer(*target);
                 if(!busy && !action && !sequence.active() && !player->moving()){
                     const auto* keys=SDL_GetKeyboardState(nullptr);
@@ -273,8 +280,8 @@ int main(int argc,char** argv){
                     if(dir){
                         player->face(*dir);
                         const auto next=il::adjacentCell(player->cell(),*dir);
-                        if(il::eventBlocks(document.events,mapId,next)){
-                            if(const auto* e=il::eventAt(document.events,mapId,next);e && e->trigger==il::EventTrigger::Touch)sequence.begin(*e);
+                        if(il::eventBlocks(document.events,mapId,next,sequence.state)){
+                            if(const auto* e=il::eventAt(document.events,mapId,next);e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
                         }else player->step(*map,document.properties,*dir);
                     }
                 }

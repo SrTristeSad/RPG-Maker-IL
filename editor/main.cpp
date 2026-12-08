@@ -408,7 +408,7 @@ private:
         if(document_->playerStart && document_->playerStart->map==selectedMap_) {
             QMessageBox::warning(this,"Delete map","Move the player start to another map first.");return;
         }
-        for(const auto& event:document_->events)if(event.map==selectedMap_ || (event.transfer && event.transfer->map==selectedMap_)){
+        for(const auto& event:document_->events)if(il::eventReferencesMap(event,selectedMap_)){
             QMessageBox::warning(this,"Delete map","Remove events and incoming transfers first.");return;
         }
         for(const auto& map:document_->maps) if(map.parent==selectedMap_) {
@@ -421,7 +421,7 @@ private:
     void removeLeafMap(il::MapId id) {
         if(!document_ || id==il::initialMapId) throw std::invalid_argument("Cannot remove initial map");
         if(document_->playerStart && document_->playerStart->map==id) throw std::invalid_argument("Map contains player start");
-        for(const auto& e:document_->events)if(e.map==id || (e.transfer && e.transfer->map==id))throw std::invalid_argument("Map is referenced by events");
+        for(const auto& e:document_->events)if(il::eventReferencesMap(e,id))throw std::invalid_argument("Map is referenced by events");
         for(const auto& map:document_->maps) if(map.parent==id) throw std::invalid_argument("Map has children");
         const auto it=std::find_if(document_->maps.begin(),document_->maps.end(),[&](const auto& map){return map.id==id;});
         if(it==document_->maps.end()) throw std::invalid_argument("Unknown map");

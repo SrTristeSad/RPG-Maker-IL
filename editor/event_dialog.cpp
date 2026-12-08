@@ -15,41 +15,119 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <QLabel>
 namespace {
 QString str(const std::string& s){return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size()));}
-bool configure(QWidget* parent,il::MapEvent& event,const std::vector<il::MapInfo>& maps){
-    const auto source=std::find_if(maps.begin(),maps.end(),[&](const auto& m){return m.id==event.map;});
-    if(source==maps.end())return false;
-    QDialog dialog(parent);dialog.setWindowTitle("Event Properties");dialog.resize(520,460);
+QString commandLabel(const il::EventCommand& c){
+    switch(c.kind){
+        case il::CommandKind::Text:return "Show Text: "+str(c.text).left(64);
+        case il::CommandKind::Transfer:return c.target?QStringLiteral("Transfer: MAP%1 (%2,%3)").arg(c.target->map).arg(c.target->cell.x).arg(c.target->cell.y):QStringLiteral("Transfer");
+        case il::CommandKind::Switch:return QStringLiteral("Switch %1 = %2").arg(c.index).arg(c.value?"ON":"OFF");
+        case il::CommandKind::SetVariable:return QStringLiteral("Variable %1 = %2").arg(c.index).arg(c.value);
+        case il::CommandKind::AddVariable:return QStringLiteral("Variable %1 += %2").arg(c.index).arg(c.value);
+    }
+    return {};
+}
+bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
+    QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* name=new QLineEdit(str(event.name));name->setMaxLength(128);
-    auto* x=new QSpinBox;auto* y=new QSpinBox;
-    x->setRange(0,source->width-1);y->setRange(0,source->height-1);x->setValue(event.cell.x);y->setValue(event.cell.y);
-    auto* trigger=new QComboBox;trigger->addItems({"Action Button","Player Touch"});trigger->setCurrentIndex(static_cast<int>(event.trigger));
-    auto* solid=new QCheckBox("Block movement");solid->setChecked(event.solid);
-    auto* message=new QPlainTextEdit(str(event.message));message->setPlaceholderText("Message before transfer (optional)");
-    auto* target=new QComboBox;target->addItem("(No transfer)",0u);
-    for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
-    auto* tx=new QSpinBox;auto* ty=new QSpinBox;
-    auto updateTarget=[&]{
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable"});
+    kind->setCurrentIndex(static_cast<int>(c.kind));
+    auto* text=new QPlainTextEdit(str(c.text));
+    auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
+    auto* tx=new QSpinBox;auto* ty=new QSpinBox;auto* index=new QSpinBox;auto* value=new QSpinBox;
+    index->setRange(1,il::maxGameValues);index->setValue(c.index);
+    auto update=[&]{
+        const int k=kind->currentIndex();text->setEnabled(k==0);target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
+        index->setEnabled(k>=2);value->setEnabled(k>=2);
+        value->setRange(k==2?0:-il::maxGameNumber,k==2?1:il::maxGameNumber);
         const auto id=target->currentData().toUInt();
-        const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& m){return m.id==id;});
-        const bool found=it!=maps.end();tx->setEnabled(found);ty->setEnabled(found);
-        tx->setRange(0,found?it->width-1:0);ty->setRange(0,found?it->height-1:0);
+        const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
+        tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);
     };
-    QObject::connect(target,&QComboBox::currentIndexChanged,&dialog,[&](int){updateTarget();});
-    if(event.transfer){target->setCurrentIndex(target->findData(static_cast<quint32>(event.transfer->map)));updateTarget();tx->setValue(event.transfer->cell.x);ty->setValue(event.transfer->cell.y);}else updateTarget();
-    form->addRow("Name",name);form->addRow("X",x);form->addRow("Y",y);form->addRow("Trigger",trigger);
-    form->addRow("Collision",solid);form->addRow("Show Text",message);form->addRow("Transfer Map",target);
-    form->addRow("Destination X",tx);form->addRow("Destination Y",ty);
+    QObject::connect(kind,&QComboBox::currentIndexChanged,&dialog,[&](int){update();});
+    QObject::connect(target,&QComboBox::currentIndexChanged,&dialog,[&](int){update();});
+    if(c.target)target->setCurrentIndex(target->findData(static_cast<quint32>(c.target->map)));
+    update();value->setValue(c.value);
+    if(c.target){tx->setValue(c.target->cell.x);ty->setValue(c.target->cell.y);}
+    form->addRow("Command",kind);form->addRow("Text",text);form->addRow("Map",target);form->addRow("X",tx);form->addRow("Y",ty);
+    form->addRow("Switch / variable ID",index);form->addRow("Value (0=OFF, 1=ON)",value);
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());c.index=index->value();c.value=value->value();
+    if(c.kind==il::CommandKind::Text)c.text=text->toPlainText().toUtf8().toStdString();
+    if(c.kind==il::CommandKind::Transfer)c.target=il::PlayerStart{target->currentData().toUInt(),{tx->value(),ty->value()}};
+    return true;
+}
+bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>& maps){
+    auto staged=page;
+    QDialog dialog(parent);dialog.setWindowTitle("Event Page");dialog.resize(640,500);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* trigger=new QComboBox;trigger->addItems({"Action Button","Player Touch"});trigger->setCurrentIndex(static_cast<int>(page.trigger));
+    auto* solid=new QCheckBox("Block movement");solid->setChecked(page.solid);
+    auto* sw=new QSpinBox;auto* var=new QSpinBox;auto* minimum=new QSpinBox;
+    sw->setRange(0,il::maxGameValues);var->setRange(0,il::maxGameValues);minimum->setRange(-il::maxGameNumber,il::maxGameNumber);
+    sw->setValue(page.switchId);var->setValue(page.variableId);minimum->setValue(page.variableMin);
+    form->addRow("Trigger",trigger);form->addRow("Collision",solid);form->addRow("Switch ON (0=none)",sw);
+    form->addRow("Variable ID (0=none)",var);form->addRow("Variable >= ",minimum);
+    auto* list=new QListWidget;layout->addWidget(list,1);
+    auto* row=new QHBoxLayout;layout->addLayout(row);
+    auto* add=new QPushButton("Add");auto* edit=new QPushButton("Edit");auto* remove=new QPushButton("Delete");
+    auto* up=new QPushButton("Up");auto* down=new QPushButton("Down");
+    for(auto* button:{add,edit,remove,up,down})row->addWidget(button);
+    auto rebuild=[&](int selected){list->clear();for(const auto& c:staged.commands)list->addItem(commandLabel(c));if(selected>=0 && selected<list->count())list->setCurrentRow(selected);};
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
+        if(staged.commands.size()>=il::maxEventCommands)return;
+        il::EventCommand c;if(editCommand(&dialog,c,maps)){staged.commands.push_back(std::move(c));rebuild(static_cast<int>(staged.commands.size()-1));}});
+    QObject::connect(edit,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0 && editCommand(&dialog,staged.commands[i],maps))rebuild(i);});
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0){staged.commands.erase(staged.commands.begin()+i);rebuild(i);}});
+    auto move=[&](int delta){const int i=list->currentRow(),j=i+delta;if(i>=0 && j>=0 && j<list->count()){std::swap(staged.commands[i],staged.commands[j]);rebuild(j);}};
+    QObject::connect(up,&QPushButton::clicked,&dialog,[&]{move(-1);});
+    QObject::connect(down,&QPushButton::clicked,&dialog,[&]{move(1);});
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;
+    staged.trigger=static_cast<il::EventTrigger>(trigger->currentIndex());staged.solid=solid->isChecked();
+    staged.switchId=sw->value();staged.variableId=var->value();staged.variableMin=minimum->value();
+    page=std::move(staged);return true;
+}
+bool configure(QWidget* parent,il::MapEvent& event,const std::vector<il::MapInfo>& maps){
+    const auto source=std::find_if(maps.begin(),maps.end(),[&](const auto& m){return m.id==event.map;});
+    if(source==maps.end())return false;
+    auto pages=event.pages;if(pages.empty())pages.push_back(il::legacyPage(event));
+    QDialog dialog(parent);dialog.setWindowTitle("Event Properties");dialog.resize(600,440);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* name=new QLineEdit(str(event.name));name->setMaxLength(128);
+    auto* x=new QSpinBox;auto* y=new QSpinBox;
+    x->setRange(0,source->width-1);y->setRange(0,source->height-1);x->setValue(event.cell.x);y->setValue(event.cell.y);
+    form->addRow("Name",name);form->addRow("X",x);form->addRow("Y",y);
+    layout->addWidget(new QLabel("Pages (last matching page wins)"));
+    auto* list=new QListWidget;layout->addWidget(list,1);
+    auto* row=new QHBoxLayout;layout->addLayout(row);
+    auto* add=new QPushButton("New Page");auto* edit=new QPushButton("Edit Page");auto* remove=new QPushButton("Delete Page");
+    auto* up=new QPushButton("Up");auto* down=new QPushButton("Down");
+    for(auto* button:{add,edit,remove,up,down})row->addWidget(button);
+    auto rebuild=[&](int selected){list->clear();for(std::size_t i=0;i<pages.size();++i){
+        const auto& p=pages[i];list->addItem(QStringLiteral("Page %1 | Switch %2 | Variable %3 >= %4 | %5 commands")
+            .arg(static_cast<int>(i+1)).arg(p.switchId).arg(p.variableId).arg(p.variableMin).arg(static_cast<int>(p.commands.size())));
+        }if(selected>=0 && selected<list->count())list->setCurrentRow(selected);};
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
+        if(pages.size()>=il::maxEventPages)return;
+        il::EventPage p;if(editPage(&dialog,p,maps)){pages.push_back(std::move(p));rebuild(static_cast<int>(pages.size()-1));}});
+    QObject::connect(edit,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0 && editPage(&dialog,pages[i],maps))rebuild(i);});
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0 && pages.size()>1){pages.erase(pages.begin()+i);rebuild(std::min(i,static_cast<int>(pages.size()-1)));}});
+    auto move=[&](int delta){const int i=list->currentRow(),j=i+delta;if(i>=0 && j>=0 && j<list->count()){std::swap(pages[i],pages[j]);rebuild(j);}};
+    QObject::connect(up,&QPushButton::clicked,&dialog,[&]{move(-1);});
+    QObject::connect(down,&QPushButton::clicked,&dialog,[&]{move(1);});
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;
     event.name=name->text().trimmed().toUtf8().toStdString();event.cell={x->value(),y->value()};
-    event.trigger=static_cast<il::EventTrigger>(trigger->currentIndex());event.solid=solid->isChecked();
-    event.message=message->toPlainText().toUtf8().toStdString();event.transfer.reset();
-    if(const auto id=target->currentData().toUInt())event.transfer=il::PlayerStart{id,{tx->value(),ty->value()}};
+    event.pages=std::move(pages);event.message.clear();event.transfer.reset();
     return true;
 }
 }

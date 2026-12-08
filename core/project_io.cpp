@@ -177,6 +177,20 @@ std::string encodeProject(const ProjectDocument& d) {
         Json record={{"id",e.id},{"map",e.map},{"x",e.cell.x},{"y",e.cell.y},{"name",e.name},
                      {"trigger",static_cast<int>(e.trigger)},{"solid",e.solid},{"message",e.message}};
         if(e.transfer)record["transfer"]=Json::array({e.transfer->map,e.transfer->cell.x,e.transfer->cell.y});
+        if(!e.pages.empty()){
+            Json pages=Json::array();
+            for(const auto& page:e.pages){
+                Json commands=Json::array();
+                for(const auto& command:page.commands){
+                    Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
+                    if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
+                    commands.push_back(std::move(item));
+                }
+                pages.push_back(Json{{"trigger",static_cast<int>(page.trigger)},{"solid",page.solid},{"switch",page.switchId},
+                    {"variable",page.variableId},{"minimum",page.variableMin},{"commands",std::move(commands)}});
+            }
+            record["pages"]=std::move(pages);
+        }
         events.push_back(std::move(record));
     }
     root["events"]=std::move(events);
@@ -277,6 +291,40 @@ ProjectDocument decodeProject(std::string_view text) {
                 if(!tr.is_array() || tr.size()!=3)throw std::invalid_argument("Invalid transfer");
                 event.transfer=PlayerStart{static_cast<MapId>(integer(tr.at(0),maxMapId)),
                     {static_cast<int>(integer(tr.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(tr.at(2),MapGrid::maxDimension-1))}};
+            }
+            const auto signedNumber=[](const Json& v){
+                if(!v.is_number_integer())throw std::invalid_argument("Expected game integer");
+                if(v.is_number_unsigned() && v.get<std::uint64_t>()>maxGameNumber)throw std::invalid_argument("Game integer out of range");
+                const auto n=v.get<std::int64_t>();
+                if(n < -maxGameNumber || n>maxGameNumber)throw std::invalid_argument("Game integer out of range");
+                return static_cast<int>(n);
+            };
+            if(record.contains("pages")){
+                const auto& pages=record.at("pages");
+                if(!pages.is_array() || pages.empty() || pages.size()>maxEventPages)throw std::invalid_argument("Invalid event pages");
+                for(const auto& p:pages){
+                    EventPage page;
+                    page.trigger=static_cast<EventTrigger>(integer(p.at("trigger"),1));page.solid=p.at("solid").get<bool>();
+                    page.switchId=static_cast<int>(integer(p.at("switch"),maxGameValues));
+                    page.variableId=static_cast<int>(integer(p.at("variable"),maxGameValues));
+                    page.variableMin=signedNumber(p.at("minimum"));
+                    const auto& commands=p.at("commands");
+                    if(!commands.is_array() || commands.size()>maxEventCommands)throw std::invalid_argument("Invalid event commands");
+                    for(const auto& c:commands){
+                        EventCommand command;
+                        command.kind=static_cast<CommandKind>(integer(c.at("kind"),4));
+                        command.text=c.at("text").get<std::string>();
+                        command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
+                        if(c.contains("target")){
+                            const auto& tr=c.at("target");
+                            if(!tr.is_array()||tr.size()!=3)throw std::invalid_argument("Invalid command target");
+                            command.target=PlayerStart{static_cast<MapId>(integer(tr.at(0),maxMapId)),
+                                {static_cast<int>(integer(tr.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(tr.at(2),MapGrid::maxDimension-1))}};
+                        }
+                        page.commands.push_back(std::move(command));
+                    }
+                    event.pages.push_back(std::move(page));
+                }
             }
             result.events.push_back(std::move(event));
         }

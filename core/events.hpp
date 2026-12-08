@@ -1,11 +1,32 @@
 #pragma once
 #include "player.hpp"
+#include <array>
 #include <string>
 #include <vector>
 #include <optional>
 namespace il {
 using EventId=std::uint32_t;
 enum class EventTrigger { Action, Touch };
+constexpr int maxGameValues=999;
+constexpr int maxGameNumber=999999999;
+constexpr std::size_t maxEventPages=16,maxEventCommands=128;
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable };
+struct EventCommand {
+    CommandKind kind=CommandKind::Text;
+    std::string text{};
+    std::optional<PlayerStart> target{};
+    int index=1,value=0;
+};
+struct EventPage {
+    EventTrigger trigger=EventTrigger::Action;
+    bool solid=true;
+    int switchId=0,variableId=0,variableMin=0; // zero disables condition
+    std::vector<EventCommand> commands{};
+};
+struct GameState {
+    std::array<bool,maxGameValues+1> switches{};
+    std::array<int,maxGameValues+1> variables{};
+};
 struct MapEvent {
     EventId id;
     MapId map;
@@ -15,19 +36,31 @@ struct MapEvent {
     bool solid=true;
     std::string message;
     std::optional<PlayerStart> transfer;
+    std::vector<EventPage> pages{};
 };
 constexpr std::size_t maxEvents=4096;
 void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps);
+EventPage legacyPage(const MapEvent& event);
+const EventPage* activePage(const MapEvent& event,const GameState& state) noexcept;
+bool eventVisible(const MapEvent& event,const GameState& state) noexcept;
+bool eventSolid(const MapEvent& event,const GameState& state) noexcept;
+bool eventTriggered(const MapEvent& event,const GameState& state,EventTrigger trigger) noexcept;
+bool eventReferencesMap(const MapEvent& event,MapId map) noexcept;
 Cell adjacentCell(Cell cell,Direction direction) noexcept;
 const MapEvent* eventAt(const std::vector<MapEvent>& events,MapId map,Cell cell) noexcept;
-const MapEvent* actionEvent(const std::vector<MapEvent>& events,MapId map,Cell cell,Direction direction) noexcept;
-bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell cell) noexcept;
+const MapEvent* actionEvent(const std::vector<MapEvent>& events,MapId map,Cell cell,Direction direction,const GameState& state=GameState{}) noexcept;
+bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell cell,const GameState& state=GameState{}) noexcept;
 struct EventSequence {
+    GameState state;
     std::string message;
     std::optional<PlayerStart> transfer;
-    bool active() const noexcept {return !message.empty() || transfer.has_value();}
+    bool active() const noexcept {return !message.empty() || transfer.has_value() || cursor_<commands_.size();}
     void begin(const MapEvent& event);
-    void dismissMessage() {message.clear();}
+    void advance();
+    void dismissMessage() {message.clear();advance();}
     std::optional<PlayerStart> takeTransfer();
+private:
+    std::vector<EventCommand> commands_;
+    std::size_t cursor_=0;
 };
 }
