@@ -118,6 +118,10 @@ std::string encodeProject(const ProjectDocument& d) {
     if (!d.sheets[a4SheetSlot].empty()) root["a4Tileset"]=toHex(d.sheets[a4SheetSlot]);
     if (!d.sheets[a5SheetSlot].empty()) root["a5Tileset"]=toHex(d.sheets[a5SheetSlot]);
     root["tilesets"]=std::move(sheets);
+    Json properties=Json::array();
+    for(const auto& entry:d.properties.entries())
+        properties.push_back(Json::array({entry.first,entry.second}));
+    root["tileProperties"]=std::move(properties);
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -180,7 +184,22 @@ ProjectDocument decodeProject(std::string_view text) {
     if (root.contains("a4Tileset")) sheets[a4SheetSlot]=fromHex(root.at("a4Tileset").get_ref<const std::string&>());
     if (root.contains("a5Tileset")) sheets[a5SheetSlot]=fromHex(root.at("a5Tileset").get_ref<const std::string&>());
     validateSheets(sheets);
-    return {std::move(p),std::move(map),std::move(sheets)};
+    TileProperties properties;
+    if (root.contains("tileProperties")) {
+        const auto& records=root.at("tileProperties");
+        if (!records.is_array() || records.size()>maxTileProperties)
+            throw std::invalid_argument("Invalid tile properties list");
+        std::map<TileId,bool> seen;
+        for(const auto& entry:records) {
+            if(!entry.is_array() || entry.size()!=2)
+                throw std::invalid_argument("Invalid tile property record");
+            const auto id=static_cast<TileId>(integer(entry.at(0),std::numeric_limits<TileId>::max()));
+            const auto flags=static_cast<TileFlags>(integer(entry.at(1),std::numeric_limits<TileFlags>::max()));
+            if(!seen.emplace(id,true).second) throw std::invalid_argument("Duplicate tile property");
+            properties.set(id,flags);
+        }
+    }
+    return {std::move(p),std::move(map),std::move(sheets),std::move(properties)};
 }
 
 ProjectDocument loadProject(const std::filesystem::path& path) {

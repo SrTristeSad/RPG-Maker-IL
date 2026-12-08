@@ -1,5 +1,6 @@
 #include "map_workspace.hpp"
 #include "autotile.hpp"
+#include "tile_properties_dialog.hpp"
 #include <QAction>
 #include <QActionGroup>
 #include <QColor>
@@ -497,6 +498,21 @@ void MapWorkspace::setMapName(const QString& name) {
         auto* item=new QTreeWidgetItem(maps_,QStringList{name});
         maps_->setCurrentItem(item);
     } else maps_->topLevelItem(0)->setText(0,name);
+}
+bool MapWorkspace::editProperties(il::TileProperties& properties) {
+    canvas_->cancelStroke();
+    std::vector<TileChoice> choices;
+    for(int t=0;t<5;++t) {
+        auto* table=qobject_cast<QTableWidget*>(tabs_->widget(t));
+        if(!table) continue;
+        for(int y=0;y<table->rowCount();++y) for(int x=0;x<table->columnCount();++x) {
+            auto* item=table->item(y,x);
+            if(!item) continue;
+            const auto id=item->data(Qt::UserRole).toUInt();
+            if(id) choices.push_back({id,item->icon(),QStringLiteral("%1 - Tile %2").arg(tabs_->tabText(t)).arg(id)});
+        }
+    }
+    return editTileProperties(this,choices,brush_.at(0,0),properties);
 }
 void MapWorkspace::notifyChange() { canvas_->update(); if (changed) changed(); }
 void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar) {

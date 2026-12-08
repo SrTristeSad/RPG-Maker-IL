@@ -92,6 +92,12 @@ public:
         auto* resource=menuBar()->addMenu("&Tools");
         import_=resource->addAction("Import Tileset PNG...");
         connect(import_,&QAction::triggered,this,[this]{ importTileset(); });
+        properties_=resource->addAction("Tileset Properties...");
+        connect(properties_,&QAction::triggered,this,[this]{
+            if (!document_) return;
+            try { if(workspace_->editProperties(document_->properties)) {dirty_=true;refresh();} }
+            catch(const std::exception& error) {showError("Tileset properties",error);}
+        });
         auto* game = menuBar()->addMenu("&Game");
         auto* test = game->addAction("Test runtime");
         test->setShortcut(QKeySequence(Qt::Key_F12));
@@ -149,11 +155,12 @@ public:
             undo_->trigger();
             if (edits_->grid().tile(1,1,3)!=0 || !redo_->isEnabled()) return false;
             redo_->trigger();
+            document_->properties.set(il::importedTileBase+1,il::blockAll|il::damageFlag);
             writeDocument(target);
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if (dirty_ || document_->project.title != "Smoke test" ||
-                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3) return false;
+                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3 || document_->properties.flags(il::importedTileBase+1)!=(il::blockAll|il::damageFlag)) return false;
             try {
                 readDocument(QDir(temp.path()).filePath(QStringLiteral("missing.ilproject")));
                 return false;
@@ -175,7 +182,7 @@ private:
     bool dirty_ = false;
     MapWorkspace* workspace_ = nullptr;
     std::optional<il::MapEdit> edits_;
-    QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr;
+    QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
 
     void refresh() {
@@ -184,6 +191,7 @@ private:
         saveAs_->setEnabled(open);
         close_->setEnabled(open);
         import_->setEnabled(open);
+        properties_->setEnabled(open);
         undo_->setEnabled(edits_ && edits_->canUndo());
         redo_->setEnabled(edits_ && edits_->canRedo());
         workspace_->setProjectOpen(open);
@@ -233,7 +241,7 @@ private:
 
     void writeDocument(const QString& path) {
         if (!document_) throw std::logic_error("No project open");
-        il::ProjectDocument snapshot{document_->project,edits_->grid(),document_->sheets};
+        il::ProjectDocument snapshot{document_->project,edits_->grid(),document_->sheets,document_->properties};
         il::saveProject(nativePath(path),snapshot);
         document_->map = std::move(snapshot.map);
         path_=path;

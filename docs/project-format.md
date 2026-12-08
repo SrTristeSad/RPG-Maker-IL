@@ -32,3 +32,5 @@ Optional `a1Tileset` stores a 768x576 PNG in the same embedded format and combin
 Optional `a3Tileset`, `a4Tileset`, and `a5Tileset` fields embed PNG data with dimensions 768x384, 768x720 and 384x768 respectively. All sheets still share the provisional 2 MiB compressed budget. Existing fields and tile IDs are preserved; older editors may discard unknown fields on save.
 
 Optional `regions` and `shadows` are row-major arrays of width*height integer entries. Regions are 0–255 (0 unset). Shadows are 0–15 explicit quarter masks, or 16 for automatic. Missing arrays default to unset regions and automatic shadows; older editors may lose these fields when resaving. The four tile arrays remain unchanged.
+
+Optional `tileProperties` is an array of `[tileId, flags]` pairs. Zero IDs, duplicate IDs, unknown bits and star on ground tiles are rejected. Absent records use default flags; zero flags are omitted. Bits 0–3 block down/left/right/up, bit 4 is above-character, bits 5–8 are ladder/bush/counter/damage, and bits 12–14 are terrain tag. Maximum 8192 overrides. Older editors may discard the optional field.

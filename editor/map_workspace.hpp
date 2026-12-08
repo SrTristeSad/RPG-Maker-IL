@@ -1,6 +1,7 @@
 #pragma once
 #include "map_edit.hpp"
 #include "tileset.hpp"
+#include "tile_properties.hpp"
 #include <QImage>
 #include <array>
 #include <QWidget>
@@ -22,6 +23,7 @@ public:
     void setMapName(const QString& name);
     void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);
     void notifyChange();
+    bool editProperties(il::TileProperties& properties);
     using SheetImages = std::array<QImage,9>;
     static SheetImages decodeSheets(const il::TilesetSheets& sheets);
     void setSheets(SheetImages images);
