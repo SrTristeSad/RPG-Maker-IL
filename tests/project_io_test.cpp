@@ -52,10 +52,17 @@ int main() {
     doc.map.setChannel(0,1,il::MapGrid::shadowChannel,7);
     doc.properties.set(1024,il::aboveCharacter|il::ladderFlag);
     doc.properties.set(1025,il::blockAll|il::damageFlag);
+    doc.initialMapName="World";
+    doc.maps.push_back({2,1,"Town",il::MapGrid(3,4)});
+    doc.maps[0].grid.setTile(2,3,3,71);
+    doc.maps[0].grid.setChannel(2,3,il::MapGrid::regionChannel,43);
+    doc.nextMapId=3;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.initialMapName=="World" && decoded.nextMapId==3 && decoded.maps.size()==1);
+    CHECK(decoded.maps[0].id==2 && decoded.maps[0].parent==1 && decoded.maps[0].grid.tile(2,3,3)==71 && decoded.maps[0].grid.region(2,3)==43);
     CHECK(decoded.properties.entries()==doc.properties.entries());
     CHECK(decoded.map.region(1,0)==255 && decoded.map.shadowOverride(0,1)==7);
     CHECK(decoded.map.shadowOverride(1,1)==il::MapGrid::autoShadow);
@@ -70,6 +77,8 @@ int main() {
         return rejects([&]{ il::decodeProject(changed); });
     };
     CHECK(invalid("\"version\":1","\"version\":2"));
+    CHECK(invalid("\"nextMapId\":3","\"nextMapId\":2"));
+    CHECK(invalid("\"parent\":1","\"parent\":2"));
     CHECK(invalid("\"tileProperties\":[[1024,48],[1025,271]]","\"tileProperties\":[[1024,65535]]"));
     CHECK(invalid("\"tileProperties\":[[1024,48],[1025,271]]","\"tileProperties\":[[1024,48],[1024,1]]"));
     CHECK(invalid("\"regions\":[0,255,0,0]","\"regions\":[0,256,0,0]"));
@@ -82,7 +91,7 @@ int main() {
     CHECK(invalid("4294967295","1.5"));
     CHECK(invalid("4294967295","0,0"));
     CHECK(rejects([&]{ il::decodeProject(encoded.substr(0,encoded.size()/2)); }));
-    CHECK(rejects([&]{ il::decodeProject(std::string(8*1024*1024+1,' ')); }));
+    CHECK(rejects([&]{ il::decodeProject(std::string(24*1024*1024+1,' ')); }));
     CHECK(rejects([&]{ il::decodeProject(std::string(100,'[')+std::string(100,']')); }));
     std::random_device random;
     const auto candidate=std::filesystem::temp_directory_path()/("il-test-"+std::to_string(random()));
@@ -98,6 +107,7 @@ int main() {
     CHECK(rejects([&]{ il::saveProject(file,doc); }));
     CHECK(il::loadProject(file).project.title=="Updated");
     CHECK(rejects([&]{ il::loadProject(folder.path/"missing.ilproject"); }));
+    doc.project.width=2;
     CHECK(rejects([&]{ il::saveProject(folder.path/"missing"/"game.ilproject",doc); }));
     std::cout << "Project IO tests passed\n";
 }

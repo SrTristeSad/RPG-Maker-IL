@@ -21,6 +21,14 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QTemporaryDir>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QVBoxLayout>
+#include <map>
+#include <algorithm>
 #include <QFile>
 #include <QBuffer>
 #include <QImage>
@@ -52,6 +60,7 @@ public:
         workspace_ = new MapWorkspace(this);
         setCentralWidget(workspace_);
         workspace_->changed = [this]{ dirty_=true; refresh(); };
+        workspace_->mapSelected=[this](il::MapId id){selectMap(id);};
         auto* file = menuBar()->addMenu("&File");
         auto* create = file->addAction("&New Project...");
         create->setShortcut(QKeySequence::New);
@@ -61,7 +70,7 @@ public:
         connect(open,&QAction::triggered,this,[this]{ openProject(); });
         close_ = file->addAction("&Close Project");
         connect(close_,&QAction::triggered,this,[this]{
-            if (confirmDiscard()) { workspace_->setEditor(nullptr); workspace_->setSheets({}); edits_.reset(); document_.reset(); path_.clear(); dirty_=false; refresh(); }
+            if (confirmDiscard()) { workspace_->setEditor(nullptr); workspace_->setSheets({}); edits_=nullptr; histories_.clear(); document_.reset(); workspace_->setMapTree({},0); path_.clear(); dirty_=false; refresh(); }
         });
         file->addSeparator();
         save_ = file->addAction("&Save Project");
@@ -81,6 +90,15 @@ public:
         redo_ = edit->addAction("&Redo");
         redo_->setShortcut(QKeySequence::Redo);
         connect(redo_,&QAction::triggered,this,[this]{ if (edits_ && edits_->redo()) workspace_->notifyChange(); });
+        auto* maps=menuBar()->addMenu("&Map");
+        mapNew_=maps->addAction("New Map...");
+        mapEdit_=maps->addAction("Map Properties...");
+        mapCopy_=maps->addAction("Duplicate Map...");
+        mapDelete_=maps->addAction("Delete Map");
+        connect(mapNew_,&QAction::triggered,this,[this]{mapDialog(false,false);});
+        connect(mapEdit_,&QAction::triggered,this,[this]{mapDialog(true,false);});
+        connect(mapCopy_,&QAction::triggered,this,[this]{mapDialog(false,true);});
+        connect(mapDelete_,&QAction::triggered,this,[this]{deleteMap();});
         auto* draw=menuBar()->addMenu("&Draw");
         auto* layer=menuBar()->addMenu("&Layer");
         auto* scale=menuBar()->addMenu("&Scale");
@@ -156,9 +174,24 @@ public:
             if (edits_->grid().tile(1,1,3)!=0 || !redo_->isEnabled()) return false;
             redo_->trigger();
             document_->properties.set(il::importedTileBase+1,il::blockAll|il::damageFlag);
+            addMap("Interior",il::initialMapId,5,5,false);
+            const auto interior=selectedMap_;
+            if (!edits_->apply({{1,1,0,23}})) return false;
+            selectMap(il::initialMapId);
+            if (!edits_->canUndo() || edits_->grid().tile(1,1,3)!=il::importedTileBase+1) return false;
+            selectMap(interior);
+            if(!edits_->canUndo() || edits_->grid().tile(1,1,0)!=23) return false;
+            changeMap("Interior resized",il::initialMapId,6,6);
+            if(edits_->grid().tile(1,1,0)!=23 || edits_->canUndo()) return false;
+            addMap("Copy",interior,6,6,true);
+            const auto copy=selectedMap_;
+            if(edits_->grid().tile(1,1,0)!=23) return false;
+            removeLeafMap(copy);
+            if(selectedMap_!=interior) return false;
             writeDocument(target);
             if (dirty_ || path_ != target) return false;
             readDocument(target);
+            if(document_->maps.size()!=1 || document_->maps[0].id!=interior || document_->maps[0].parent!=il::initialMapId || document_->maps[0].grid.width()!=6 || document_->maps[0].grid.tile(1,1,0)!=23 || document_->nextMapId!=copy+1) return false;
             if (dirty_ || document_->project.title != "Smoke test" ||
                 document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3 || document_->properties.flags(il::importedTileBase+1)!=(il::blockAll|il::damageFlag)) return false;
             try {
@@ -181,7 +214,10 @@ private:
     QString path_;
     bool dirty_ = false;
     MapWorkspace* workspace_ = nullptr;
-    std::optional<il::MapEdit> edits_;
+    std::map<il::MapId,il::MapEdit> histories_;
+    il::MapId selectedMap_=il::initialMapId;
+    il::MapEdit* edits_=nullptr;
+    QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
 
@@ -192,6 +228,10 @@ private:
         close_->setEnabled(open);
         import_->setEnabled(open);
         properties_->setEnabled(open);
+        mapNew_->setEnabled(open);
+        mapEdit_->setEnabled(open);
+        mapCopy_->setEnabled(open);
+        mapDelete_->setEnabled(open && selectedMap_!=il::initialMapId);
         undo_->setEnabled(edits_ && edits_->canUndo());
         redo_->setEnabled(edits_ && edits_->canRedo());
         workspace_->setProjectOpen(open);
@@ -199,14 +239,36 @@ private:
         setWindowTitle(title + QStringLiteral("[*] - RPG Maker IL"));
         setWindowModified(dirty_);
         if (open) {
-            workspace_->setMapName(QStringLiteral("MAP001"));
             statusBar()->showMessage(path_.isEmpty() ? QStringLiteral("Unsaved project") : path_);
         } else {
-            workspace_->setMapName(QString());
             statusBar()->showMessage(QStringLiteral("Foundation build"));
         }
     }
 
+    void adoptDocument(il::ProjectDocument next) {
+        std::map<il::MapId,il::MapEdit> histories;
+        histories.emplace(il::initialMapId,il::MapEdit(next.map));
+        for(const auto& map:next.maps) histories.emplace(map.id,il::MapEdit(map.grid));
+        workspace_->setEditor(nullptr);
+        document_=std::move(next);
+        histories_=std::move(histories);
+        selectedMap_=il::initialMapId;
+        edits_=&histories_.at(selectedMap_);
+        workspace_->setEditor(edits_);
+        rebuildMapTree();
+    }
+    void rebuildMapTree() {
+        workspace_->setMapTree(document_?il::mapInfos(*document_):std::vector<il::MapInfo>{},selectedMap_);
+    }
+    void selectMap(il::MapId id) {
+        const auto it=histories_.find(id);
+        if(it==histories_.end()) return;
+        selectedMap_=id;
+        edits_=&it->second;
+        workspace_->setEditor(edits_);
+        rebuildMapTree();
+        refresh();
+    }
     void createDocument(const QString& title) {
         const auto bytes = title.toUtf8();
         il::Project p{std::string(bytes.constData(),static_cast<std::size_t>(bytes.size()))};
@@ -214,11 +276,7 @@ private:
         if (!error.empty()) throw std::invalid_argument(error);
         il::ProjectDocument next{p,il::MapGrid(p.width,p.height)};
         auto images=MapWorkspace::decodeSheets(next.sheets);
-        il::MapEdit nextEdit(next.map);
-        workspace_->setEditor(nullptr);
-        document_ = std::move(next);
-        edits_ = std::move(nextEdit);
-        workspace_->setEditor(&*edits_);
+        adoptDocument(std::move(next));
         workspace_->setSheets(std::move(images));
         path_.clear();
         dirty_=true;
@@ -228,11 +286,7 @@ private:
     void readDocument(const QString& path) {
         auto next = il::loadProject(nativePath(path));
         auto images=MapWorkspace::decodeSheets(next.sheets);
-        il::MapEdit nextEdit(next.map);
-        workspace_->setEditor(nullptr);
-        document_ = std::move(next);
-        edits_ = std::move(nextEdit);
-        workspace_->setEditor(&*edits_);
+        adoptDocument(std::move(next));
         workspace_->setSheets(std::move(images));
         path_=path;
         dirty_=false;
@@ -241,12 +295,106 @@ private:
 
     void writeDocument(const QString& path) {
         if (!document_) throw std::logic_error("No project open");
-        il::ProjectDocument snapshot{document_->project,edits_->grid(),document_->sheets,document_->properties};
+        auto snapshot=*document_;
+        snapshot.map=histories_.at(il::initialMapId).grid();
+        for(auto& map:snapshot.maps) map.grid=histories_.at(map.id).grid();
         il::saveProject(nativePath(path),snapshot);
-        document_->map = std::move(snapshot.map);
+        *document_=std::move(snapshot);
         path_=path;
         dirty_=false;
         refresh();
+    }
+
+    void mapDialog(bool editing,bool duplicate) {
+        if(!document_ || !edits_) return;
+        const auto infos=il::mapInfos(*document_);
+        const auto current=std::find_if(infos.begin(),infos.end(),[&](const auto& info){return info.id==selectedMap_;});
+        if(current==infos.end()) return;
+        QDialog dialog(this);
+        dialog.setWindowTitle(editing?"Map Properties":duplicate?"Duplicate Map":"New Map");
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* form=new QFormLayout;
+        layout->addLayout(form);
+        auto* name=new QLineEdit(editing?fromUtf8(current->name):duplicate?fromUtf8(current->name)+" Copy":QStringLiteral("MAP%1").arg(document_->nextMapId,3,10,QChar('0')));
+        name->setMaxLength(128);
+        auto* width=new QSpinBox;auto* height=new QSpinBox;
+        width->setRange(1,il::MapGrid::maxDimension);height->setRange(1,il::MapGrid::maxDimension);
+        width->setValue(editing||duplicate?current->width:17);height->setValue(editing||duplicate?current->height:13);
+        auto* parent=new QComboBox;
+        parent->addItem("(Root)",static_cast<quint32>(0));
+        for(const auto& info:infos) {
+            if(editing && info.id==selectedMap_) continue;
+            parent->addItem(fromUtf8(info.name),static_cast<quint32>(info.id));
+        }
+        const auto defaultParent=editing||duplicate?current->parent:selectedMap_;
+        parent->setCurrentIndex(parent->findData(static_cast<quint32>(defaultParent)));
+        parent->setEnabled(!(editing && selectedMap_==il::initialMapId));
+        form->addRow("Name",name);form->addRow("Width",width);form->addRow("Height",height);form->addRow("Parent",parent);
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        if(dialog.exec()!=QDialog::Accepted) return;
+        try {
+            const auto label=name->text().trimmed().toUtf8().toStdString();
+            const auto parentId=static_cast<il::MapId>(parent->currentData().toUInt());
+            if(editing && (width->value()<current->width || height->value()<current->height) &&
+                QMessageBox::question(this,"Crop map","Tiles outside the new dimensions will be removed. Continue?",
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+            if(editing) changeMap(label,parentId,width->value(),height->value());
+            else addMap(label,parentId,width->value(),height->value(),duplicate);
+        } catch(const std::exception& error) {showError("Map operation failed",error);}
+    }
+    void addMap(const std::string& name,il::MapId parent,int width,int height,bool duplicate) {
+        const auto id=document_->nextMapId;
+        auto infos=il::mapInfos(*document_);
+        infos.push_back({id,parent,name,width,height});
+        il::validateMapCatalog(infos,id+1);
+        auto grid=duplicate?il::resizeMap(edits_->grid(),width,height):il::MapGrid(width,height);
+        auto record=il::MapRecord{id,parent,name,grid};
+        histories_.emplace(id,il::MapEdit(grid));
+        try {document_->maps.push_back(std::move(record));}
+        catch(...) {histories_.erase(id);throw;}
+        document_->nextMapId=id+1;
+        dirty_=true;
+        selectMap(id);
+    }
+    void changeMap(const std::string& name,il::MapId parent,int width,int height) {
+        auto infos=il::mapInfos(*document_);
+        for(auto& info:infos) if(info.id==selectedMap_) {info.name=name;info.parent=parent;info.width=width;info.height=height;}
+        il::validateMapCatalog(infos,document_->nextMapId);
+        const bool resized=width!=edits_->grid().width() || height!=edits_->grid().height();
+        auto grid=il::resizeMap(edits_->grid(),width,height);
+        if(selectedMap_==il::initialMapId) {
+            document_->initialMapName=name;
+            document_->project.width=width;document_->project.height=height;
+            document_->map=grid;
+        } else {
+            for(auto& map:document_->maps) if(map.id==selectedMap_) {map.name=name;map.parent=parent;map.grid=grid;break;}
+        }
+        if(resized) {workspace_->setEditor(nullptr);*edits_=il::MapEdit(std::move(grid));workspace_->setEditor(edits_);}
+        dirty_=true;
+        rebuildMapTree();refresh();
+    }
+    void deleteMap() {
+        if(!document_ || selectedMap_==il::initialMapId) return;
+        for(const auto& map:document_->maps) if(map.parent==selectedMap_) {
+            QMessageBox::warning(this,"Delete map","Move or delete child maps first.");return;
+        }
+        if(QMessageBox::question(this,"Delete map","Delete the selected map permanently?",
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        removeLeafMap(selectedMap_);
+    }
+    void removeLeafMap(il::MapId id) {
+        if(!document_ || id==il::initialMapId) throw std::invalid_argument("Cannot remove initial map");
+        for(const auto& map:document_->maps) if(map.parent==id) throw std::invalid_argument("Map has children");
+        const auto it=std::find_if(document_->maps.begin(),document_->maps.end(),[&](const auto& map){return map.id==id;});
+        if(it==document_->maps.end()) throw std::invalid_argument("Unknown map");
+        const auto parent=it->parent;
+        workspace_->setEditor(nullptr);
+        document_->maps.erase(it);histories_.erase(id);
+        dirty_=true;
+        selectMap(parent?parent:il::initialMapId);
     }
 
     void showError(const QString& caption,const std::exception& error) {

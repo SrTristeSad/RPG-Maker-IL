@@ -3,6 +3,7 @@
 #include "map_grid.hpp"
 #include "tileset.hpp"
 #include "tile_properties.hpp"
+#include "map_catalog.hpp"
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -14,7 +15,11 @@ struct ProjectDocument {
     MapGrid map;
     TilesetSheets sheets{};
     TileProperties properties{};
+    std::string initialMapName="MAP001";
+    std::vector<MapRecord> maps{};
+    MapId nextMapId=2;
 };
+std::vector<MapInfo> mapInfos(const ProjectDocument& document);
 std::string encodeProject(const ProjectDocument& document);
 ProjectDocument decodeProject(std::string_view json);
 ProjectDocument loadProject(const std::filesystem::path& path);

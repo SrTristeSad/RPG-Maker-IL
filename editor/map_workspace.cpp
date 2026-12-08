@@ -34,6 +34,7 @@
 #include <QTabWidget>
 #include <QToolBar>
 #include <QTreeWidget>
+#include <QString>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -358,6 +359,9 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     selectBrush(1);
     maps_=new QTreeWidget(left);
     maps_->setHeaderHidden(true);
+    connect(maps_,&QTreeWidget::currentItemChanged,this,[this](QTreeWidgetItem* item,QTreeWidgetItem*){
+        if(item && mapSelected) mapSelected(item->data(0,Qt::UserRole).toUInt());
+    });
     left->setStretchFactor(0,3); left->setStretchFactor(1,1);
     left->setMinimumWidth(190);
     scroll_=new QScrollArea(split);
@@ -377,7 +381,7 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     canvas_->regionPicked=[regions](il::TileId id){regions->setCurrentCell(static_cast<int>(id/8),static_cast<int>(id%8));};
     canvas_->hovered=[this](QPoint pos){
         coordinates_->setText(pos.x()<0 ? QStringLiteral("Map") :
-            QStringLiteral("MAP001  (%1, %2)  %3  %4").arg(pos.x()).arg(pos.y()).arg(canvas_->regionMode ? QStringLiteral("Region") : layer_==il::automaticLayer ? QStringLiteral("Auto") : QStringLiteral("Layer %1").arg(layer_+1)).arg(canvas_->regionMode?canvas_->regionBrush.at(0,0):brush_.at(0,0)));
+            QStringLiteral("%1  (%2, %3)  %4  %5").arg(mapName_).arg(pos.x()).arg(pos.y()).arg(canvas_->regionMode ? QStringLiteral("Region") : layer_==il::automaticLayer ? QStringLiteral("Auto") : QStringLiteral("Layer %1").arg(layer_+1)).arg(canvas_->regionMode?canvas_->regionBrush.at(0,0):brush_.at(0,0)));
     };
     setProjectOpen(false);
 }
@@ -492,12 +496,27 @@ void MapWorkspace::pickBrush(il::TileId id) {
 }
 void MapWorkspace::setEditor(il::MapEdit* editor) { editor_=editor; canvas_->setEditor(editor); }
 void MapWorkspace::setProjectOpen(bool open) { tabs_->setEnabled(open); maps_->setEnabled(open); scroll_->setEnabled(open); }
-void MapWorkspace::setMapName(const QString& name) {
-    if (name.isEmpty()) {maps_->clear(); coordinates_->setText(QStringLiteral("No map"));return;}
-    if (maps_->topLevelItemCount()==0) {
-        auto* item=new QTreeWidgetItem(maps_,QStringList{name});
-        maps_->setCurrentItem(item);
-    } else maps_->topLevelItem(0)->setText(0,name);
+void MapWorkspace::setMapTree(const std::vector<il::MapInfo>& maps,il::MapId selected) {
+    const QSignalBlocker blocker(maps_);
+    maps_->clear();
+    mapName_.clear();
+    std::map<il::MapId,QTreeWidgetItem*> items;
+    for(const auto& map:maps) {
+        auto* item=new QTreeWidgetItem(QStringList{QString::fromUtf8(map.name.data(),static_cast<qsizetype>(map.name.size()))});
+        item->setData(0,Qt::UserRole,static_cast<quint32>(map.id));
+        item->setToolTip(0,QStringLiteral("ID %1 | %2 x %3").arg(map.id).arg(map.width).arg(map.height));
+        items.emplace(map.id,item);
+    }
+    for(const auto& map:maps) {
+        if(map.parent) items.at(map.parent)->addChild(items.at(map.id));
+        else maps_->addTopLevelItem(items.at(map.id));
+    }
+    maps_->expandAll();
+    if(items.count(selected)) {
+        maps_->setCurrentItem(items.at(selected));
+        mapName_=items.at(selected)->text(0);
+    }
+    coordinates_->setText(mapName_.isEmpty()?QStringLiteral("No map"):mapName_);
 }
 bool MapWorkspace::editProperties(il::TileProperties& properties) {
     canvas_->cancelStroke();

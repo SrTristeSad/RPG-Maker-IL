@@ -12,7 +12,7 @@
 namespace il {
 namespace {
 using Json = nlohmann::json;
-constexpr std::size_t maxBytes = 8 * 1024 * 1024;
+constexpr std::size_t maxBytes = 24 * 1024 * 1024;
 constexpr std::size_t maxTitleBytes = 4096;
 
 std::uint64_t integer(const Json& value, std::uint64_t max) {
@@ -49,6 +49,7 @@ std::string fromHex(std::string_view hex) {
 
 void validateDocument(const ProjectDocument& d) {
     validateSheets(d.sheets);
+    validateMapCatalog(mapInfos(d),d.nextMapId);
     const auto error = validate(d.project);
     if (!error.empty()) throw std::invalid_argument(error);
     if (d.project.title.size() > maxTitleBytes)
@@ -57,6 +58,46 @@ void validateDocument(const ProjectDocument& d) {
         throw std::invalid_argument("Project and map dimensions do not match");
 }
 
+Json encodeMap(const MapGrid& map) {
+    Json layers=Json::array();
+    for(int z=0;z<MapGrid::layerCount;++z) {
+        Json tiles=Json::array();
+        for(int y=0;y<map.height();++y) for(int x=0;x<map.width();++x)
+            tiles.push_back(map.tile(x,y,z));
+        layers.push_back(std::move(tiles));
+    }
+    Json regions=Json::array(),shadows=Json::array();
+    for(int y=0;y<map.height();++y) for(int x=0;x<map.width();++x) {
+        regions.push_back(map.region(x,y));shadows.push_back(map.shadowOverride(x,y));
+    }
+    return Json{{"width",map.width()},{"height",map.height()},{"layers",std::move(layers)},
+                {"regions",std::move(regions)},{"shadows",std::move(shadows)}};
+}
+MapGrid decodeMap(const Json& root,int width,int height) {
+    MapGrid map(width,height);
+    const auto& layers=root.at("layers");
+    const auto count=static_cast<std::size_t>(width)*height;
+    if(!layers.is_array() || layers.size()!=MapGrid::layerCount)
+        throw std::invalid_argument("Expected four tile layers");
+    for(int z=0;z<MapGrid::layerCount;++z) {
+        const auto& layer=layers.at(z);
+        if(!layer.is_array() || layer.size()!=count) throw std::invalid_argument("Invalid layer length");
+        for(std::size_t i=0;i<count;++i)
+            map.setTile(static_cast<int>(i%width),static_cast<int>(i/width),z,
+                        static_cast<TileId>(integer(layer.at(i),std::numeric_limits<TileId>::max())));
+    }
+    const auto readChannel=[&](const char* key,int channel,TileId max) {
+        if(!root.contains(key)) return;
+        const auto& values=root.at(key);
+        if(!values.is_array() || values.size()!=count) throw std::invalid_argument("Invalid map metadata length");
+        for(std::size_t i=0;i<count;++i)
+            map.setChannel(static_cast<int>(i%width),static_cast<int>(i/width),channel,
+                           static_cast<TileId>(integer(values.at(i),max)));
+    };
+    readChannel("regions",MapGrid::regionChannel,255);
+    readChannel("shadows",MapGrid::shadowChannel,MapGrid::autoShadow);
+    return map;
+}
 struct TempDirectory {
     std::filesystem::path path;
     ~TempDirectory() {
@@ -84,32 +125,28 @@ struct TempDirectory {
 };
 }
 
+std::vector<MapInfo> mapInfos(const ProjectDocument& d) {
+    std::vector<MapInfo> result{{initialMapId,0,d.initialMapName,d.map.width(),d.map.height()}};
+    for(const auto& m:d.maps) result.push_back({m.id,m.parent,m.name,m.grid.width(),m.grid.height()});
+    return result;
+}
+
 std::string encodeProject(const ProjectDocument& d) {
     validateDocument(d);
-    Json layers = Json::array();
-    for (int z = 0; z < MapGrid::layerCount; ++z) {
-        Json tiles = Json::array();
-        for (int y = 0; y < d.map.height(); ++y)
-            for (int x = 0; x < d.map.width(); ++x)
-                tiles.push_back(d.map.tile(x,y,z));
-        layers.push_back(std::move(tiles));
+    Json root=encodeMap(d.map);
+    root["format"]="rpg-maker-il";
+    root["version"]=d.project.schemaVersion;
+    root["title"]=d.project.title;
+    root["tileSize"]=d.project.tileSize;
+    root["initialMapName"]=d.initialMapName;
+    root["nextMapId"]=d.nextMapId;
+    Json maps=Json::array();
+    for(const auto& map:d.maps) {
+        auto record=encodeMap(map.grid);
+        record["id"]=map.id;record["parent"]=map.parent;record["name"]=map.name;
+        maps.push_back(std::move(record));
     }
-    Json root = {
-        {"format","rpg-maker-il"},
-        {"version",d.project.schemaVersion},
-        {"title",d.project.title},
-        {"width",d.project.width},
-        {"height",d.project.height},
-        {"tileSize",d.project.tileSize},
-        {"layers",std::move(layers)}
-    };
-    Json regions=Json::array(),shadows=Json::array();
-    for (int y=0;y<d.map.height();++y) for (int x=0;x<d.map.width();++x) {
-        regions.push_back(d.map.region(x,y));
-        shadows.push_back(d.map.shadowOverride(x,y));
-    }
-    root["regions"]=std::move(regions);
-    root["shadows"]=std::move(shadows);
+    root["maps"]=std::move(maps);
     Json sheets=Json::array();
     for (std::size_t i=0;i<a2SheetSlot;++i) sheets.push_back(toHex(d.sheets[i]));
     if (!d.sheets[a2SheetSlot].empty()) root["a2Tileset"]=toHex(d.sheets[a2SheetSlot]);
@@ -145,31 +182,7 @@ ProjectDocument decodeProject(std::string_view text) {
     const auto error = validate(p);
     if (!error.empty() || p.title.size() > maxTitleBytes)
         throw std::invalid_argument(error.empty() ? "Project title is too long" : error);
-    MapGrid map(p.width,p.height);
-    const auto& layers = root.at("layers");
-    if (!layers.is_array() || layers.size() != MapGrid::layerCount)
-        throw std::invalid_argument("Expected four tile layers");
-    const auto count = static_cast<std::size_t>(p.width) * p.height;
-    for (int z = 0; z < MapGrid::layerCount; ++z) {
-        const auto& layer = layers.at(z);
-        if (!layer.is_array() || layer.size() != count)
-            throw std::invalid_argument("Invalid layer length");
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto id = integer(layer.at(i),std::numeric_limits<TileId>::max());
-            map.setTile(static_cast<int>(i % p.width),static_cast<int>(i / p.width),z,static_cast<TileId>(id));
-        }
-    }
-    const auto readChannel=[&](const char* key,int channel,TileId max) {
-        if (!root.contains(key)) return;
-        const auto& values=root.at(key);
-        if (!values.is_array() || values.size()!=count)
-            throw std::invalid_argument("Invalid map metadata length");
-        for (std::size_t i=0;i<count;++i)
-            map.setChannel(static_cast<int>(i%p.width),static_cast<int>(i/p.width),channel,
-                           static_cast<TileId>(integer(values.at(i),max)));
-    };
-    readChannel("regions",MapGrid::regionChannel,255);
-    readChannel("shadows",MapGrid::shadowChannel,MapGrid::autoShadow);
+    auto map=decodeMap(root,p.width,p.height);
     TilesetSheets sheets{};
     if (root.contains("tilesets")) {
         const auto& encoded=root.at("tilesets");
@@ -199,7 +212,29 @@ ProjectDocument decodeProject(std::string_view text) {
             properties.set(id,flags);
         }
     }
-    return {std::move(p),std::move(map),std::move(sheets),std::move(properties)};
+    ProjectDocument result{std::move(p),std::move(map),std::move(sheets),std::move(properties)};
+    if(root.contains("initialMapName")) result.initialMapName=root.at("initialMapName").get<std::string>();
+    if(root.contains("nextMapId")) result.nextMapId=static_cast<MapId>(integer(root.at("nextMapId"),maxMapId+1));
+    if(root.contains("maps")) {
+        const auto& maps=root.at("maps");
+        if(!maps.is_array() || maps.size()>=maxMapCount) throw std::invalid_argument("Invalid map list");
+        auto infos=mapInfos(result);
+        for(const auto& record:maps) {
+            infos.push_back({
+                static_cast<MapId>(integer(record.at("id"),maxMapId)),
+                static_cast<MapId>(integer(record.at("parent"),maxMapId)),
+                record.at("name").get<std::string>(),
+                static_cast<int>(integer(record.at("width"),MapGrid::maxDimension)),
+                static_cast<int>(integer(record.at("height"),MapGrid::maxDimension))});
+        }
+        validateMapCatalog(infos,result.nextMapId);
+        for(std::size_t i=0;i<maps.size();++i) {
+            const auto& info=infos[i+1];
+            result.maps.push_back({info.id,info.parent,info.name,decodeMap(maps.at(i),info.width,info.height)});
+        }
+    }
+    validateDocument(result);
+    return result;
 }
 
 ProjectDocument loadProject(const std::filesystem::path& path) {
