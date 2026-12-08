@@ -1,0 +1,243 @@
+#include "map_workspace.hpp"
+#include <QAction>
+#include <QActionGroup>
+#include <QColor>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QStringList>
+#include <QPixmap>
+#include <QScrollArea>
+#include <QSplitter>
+#include <QTabWidget>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace {
+QColor tileColor(il::TileId id) {
+    return QColor::fromHsv(static_cast<int>((static_cast<unsigned long long>(id)*47)%360),110,195);
+}
+void drawTile(QPainter& p,const QRect& rect,il::TileId id) {
+    if (!id) return;
+    p.fillRect(rect,tileColor(id));
+    p.setPen(tileColor(id).darker(120));
+    p.drawRect(rect.adjusted(0,0,-1,-1));
+}
+enum class Tool { Pencil, Rectangle, Fill };
+}
+
+class MapCanvas final : public QWidget {
+public:
+    explicit MapCanvas(QWidget* parent=nullptr):QWidget(parent) {
+        setMouseTracking(true);
+        setFixedSize(1,1);
+    }
+    void setEditor(il::MapEdit* e) { editor=e; dragging=false; stroke.clear(); resizeGrid(); update(); }
+    void resizeGrid() {
+        setFixedSize(editor ? editor->grid().width()*pixels : 1,
+                     editor ? editor->grid().height()*pixels : 1);
+    }
+    il::MapEdit* editor=nullptr;
+    int pixels=48;
+    int layer=0;
+    il::TileId brush=1;
+    Tool tool=Tool::Pencil;
+    std::function<void()> changed;
+    std::function<void(QPoint)> hovered;
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        QPainter p(this);
+        if (!editor) return;
+        const auto& grid=editor->grid();
+        const QRect visible=event->rect();
+        const int x0=std::max(0,visible.left()/pixels), y0=std::max(0,visible.top()/pixels);
+        const int x1=std::min(grid.width()-1,visible.right()/pixels);
+        const int y1=std::min(grid.height()-1,visible.bottom()/pixels);
+        for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x) {
+            QRect r(x*pixels,y*pixels,pixels,pixels);
+            p.fillRect(r,((x+y)%2) ? QColor(218,218,218) : QColor(238,238,238));
+            for (int z=0;z<il::MapGrid::layerCount;++z) {
+                auto id=grid.tile(x,y,z);
+                if (dragging && z==layer && preview(x,y)) id=brush;
+                p.setOpacity(z==layer ? 1.0 : 0.45);
+                drawTile(p,r,id);
+            }
+            p.setOpacity(1.0);
+            p.setPen(QColor(0,0,0,45));
+            p.drawRect(r.adjusted(0,0,-1,-1));
+        }
+    }
+    void mousePressEvent(QMouseEvent* event) override {
+        if (!editor || event->button()!=Qt::LeftButton) return;
+        QPoint cell=cellAt(event->position());
+        if (!inside(cell)) return;
+        if (tool==Tool::Fill) {
+            if (editor->flood(cell.x(),cell.y(),layer,brush)) fireChanged();
+            return;
+        }
+        dragging=true; start=last=cell; stroke.clear(); stroke.insert({cell.x(),cell.y()});
+        update();
+    }
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if (!editor) return;
+        QPoint cell=cellAt(event->position());
+        if (hovered) hovered(inside(cell) ? cell : QPoint(-1,-1));
+        if (!dragging || !(event->buttons() & Qt::LeftButton)) return;
+        cell.setX(std::clamp(cell.x(),0,editor->grid().width()-1));
+        cell.setY(std::clamp(cell.y(),0,editor->grid().height()-1));
+        if (tool==Tool::Pencil) addLine(last,cell);
+        last=cell;
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (!editor || !dragging || event->button()!=Qt::LeftButton) return;
+        QPoint cell=cellAt(event->position());
+        cell.setX(std::clamp(cell.x(),0,editor->grid().width()-1));
+        cell.setY(std::clamp(cell.y(),0,editor->grid().height()-1));
+        if (tool==Tool::Pencil) addLine(last,cell);
+        last=cell; dragging=false;
+        bool edited=false;
+        if (tool==Tool::Rectangle) edited=editor->rectangle(start.x(),start.y(),last.x(),last.y(),layer,brush);
+        else {
+            std::vector<il::TileEdit> batch;
+            batch.reserve(stroke.size());
+            for (const auto& c:stroke) batch.push_back({c.first,c.second,layer,brush});
+            edited=editor->apply(batch);
+        }
+        stroke.clear();
+        if (edited) fireChanged(); else update();
+    }
+private:
+    bool dragging=false;
+    QPoint start,last;
+    std::set<std::pair<int,int>> stroke;
+    QPoint cellAt(QPointF pos) const { return QPoint(static_cast<int>(std::floor(pos.x()/pixels)),static_cast<int>(std::floor(pos.y()/pixels))); }
+    bool inside(QPoint c) const { return editor && editor->grid().contains(c.x(),c.y(),layer); }
+    bool preview(int x,int y) const {
+        if (tool==Tool::Pencil) return stroke.count({x,y})!=0;
+        return x>=std::min(start.x(),last.x()) && x<=std::max(start.x(),last.x()) &&
+               y>=std::min(start.y(),last.y()) && y<=std::max(start.y(),last.y());
+    }
+    void addLine(QPoint a,QPoint b) {
+        int x=a.x(),y=a.y(), dx=std::abs(b.x()-x),dy=-std::abs(b.y()-y);
+        int sx=x<b.x()?1:-1,sy=y<b.y()?1:-1,err=dx+dy;
+        for (;;) {
+            stroke.insert({x,y});
+            if (x==b.x() && y==b.y()) break;
+            const int e=2*err;
+            if (e>=dy) {err+=dy;x+=sx;}
+            if (e<=dx) {err+=dx;y+=sy;}
+        }
+    }
+    void fireChanged() { update(); if (changed) changed(); }
+};
+
+MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
+    auto* layout=new QVBoxLayout(this);
+    layout->setContentsMargins(0,0,0,0);
+    auto* split=new QSplitter(Qt::Horizontal,this);
+    auto* left=new QSplitter(Qt::Vertical,split);
+    tabs_=new QTabWidget(left);
+    tabs_->setTabPosition(QTabWidget::South);
+    for (int t=0;t<5;++t) {
+        auto* palette=new QListWidget;
+        palette->setViewMode(QListView::IconMode);
+        palette->setResizeMode(QListView::Adjust);
+        palette->setMovement(QListView::Static);
+        palette->setIconSize(QSize(36,36));
+        palette->setGridSize(QSize(44,56));
+        for (int i=0;i<24;++i) {
+            const il::TileId id=(t==1 && i==0) ? 0 : static_cast<il::TileId>(t*24+i+1);
+            QPixmap pix(36,36); pix.fill(QColor(240,240,240));
+            QPainter painter(&pix);
+            if (id) drawTile(painter,pix.rect(),id);
+            else { painter.setPen(Qt::darkGray); painter.drawLine(0,0,35,35); painter.drawLine(0,35,35,0); }
+            painter.end();
+            auto* item=new QListWidgetItem(QIcon(pix),QString::number(id),palette);
+            item->setData(Qt::UserRole,static_cast<quint32>(id));
+        }
+        connect(palette,&QListWidget::currentItemChanged,this,[this](QListWidgetItem* item,QListWidgetItem*){
+            if (item) selectBrush(item->data(Qt::UserRole).toUInt());
+        });
+        tabs_->addTab(palette,QString(QChar(static_cast<char16_t>('A'+t))));
+        palette->setCurrentRow(0);
+    }
+    connect(tabs_,&QTabWidget::currentChanged,this,[this](int index){
+        auto* list=qobject_cast<QListWidget*>(tabs_->widget(index));
+        if (list && list->currentItem()) selectBrush(list->currentItem()->data(Qt::UserRole).toUInt());
+    });
+    selectBrush(1);
+    maps_=new QTreeWidget(left);
+    maps_->setHeaderHidden(true);
+    left->setStretchFactor(0,3); left->setStretchFactor(1,1);
+    left->setMinimumWidth(190);
+    scroll_=new QScrollArea(split);
+    canvas_=new MapCanvas;
+    scroll_->setWidget(canvas_);
+    scroll_->setWidgetResizable(false);
+    scroll_->setAlignment(Qt::AlignTop|Qt::AlignLeft);
+    split->setStretchFactor(0,0); split->setStretchFactor(1,1);
+    split->setSizes({250,850});
+    layout->addWidget(split,1);
+    coordinates_=new QLabel(QStringLiteral("No map"));
+    layout->addWidget(coordinates_);
+    canvas_->brush=brush_;
+    canvas_->changed=[this]{notifyChange();};
+    canvas_->hovered=[this](QPoint pos){
+        coordinates_->setText(pos.x()<0 ? QStringLiteral("Map") :
+            QStringLiteral("MAP001  (%1, %2)  Layer %3").arg(pos.x()).arg(pos.y()).arg(layer_+1));
+    };
+    setProjectOpen(false);
+}
+void MapWorkspace::selectBrush(il::TileId id) { brush_=id; if (canvas_) canvas_->brush=id; }
+void MapWorkspace::setEditor(il::MapEdit* editor) { editor_=editor; canvas_->setEditor(editor); }
+void MapWorkspace::setProjectOpen(bool open) { tabs_->setEnabled(open); maps_->setEnabled(open); scroll_->setEnabled(open); }
+void MapWorkspace::setMapName(const QString& name) {
+    if (name.isEmpty()) {maps_->clear(); coordinates_->setText(QStringLiteral("No map"));return;}
+    if (maps_->topLevelItemCount()==0) {
+        auto* item=new QTreeWidgetItem(maps_,QStringList{name});
+        maps_->setCurrentItem(item);
+    } else maps_->topLevelItem(0)->setText(0,name);
+}
+void MapWorkspace::notifyChange() { canvas_->update(); if (changed) changed(); }
+void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar) {
+    toolbar->addSeparator();
+    auto* tools=new QActionGroup(this);
+    tools->setExclusive(true);
+    const std::pair<const char*,Tool> choices[]={{"Pencil",Tool::Pencil},{"Rectangle",Tool::Rectangle},{"Flood Fill",Tool::Fill}};
+    for (const auto& choice:choices) {
+        auto* action=draw->addAction(QString::fromLatin1(choice.first));
+        action->setCheckable(true); tools->addAction(action); toolbar->addAction(action);
+        action->setChecked(choice.second==Tool::Pencil);
+        connect(action,&QAction::triggered,this,[this,choice]{canvas_->tool=choice.second;});
+    }
+    toolbar->addSeparator();
+    auto* layers=new QActionGroup(this);
+    layers->setExclusive(true);
+    for (int z=0;z<4;++z) {
+        auto* action=layer->addAction(QStringLiteral("Layer %1").arg(z+1));
+        action->setCheckable(true); layers->addAction(action); toolbar->addAction(action);
+        action->setChecked(z==0);
+        connect(action,&QAction::triggered,this,[this,z]{layer_=z;canvas_->layer=z;canvas_->update();});
+    }
+    toolbar->addSeparator();
+    auto zoom=[this](int p){canvas_->pixels=std::clamp(p,12,96);canvas_->resizeGrid();canvas_->update();};
+    auto* in=scale->addAction("Zoom In");
+    auto* out=scale->addAction("Zoom Out");
+    auto* actual=scale->addAction("Actual Size");
+    connect(in,&QAction::triggered,this,[this,zoom]{zoom(canvas_->pixels+12);});
+    connect(out,&QAction::triggered,this,[this,zoom]{zoom(canvas_->pixels-12);});
+    connect(actual,&QAction::triggered,this,[zoom]{zoom(48);});
+    toolbar->addAction(in);toolbar->addAction(out);toolbar->addAction(actual);
+}

@@ -1,0 +1,33 @@
+#pragma once
+#include "map_edit.hpp"
+#include <QWidget>
+#include <functional>
+class QMenu;
+class QToolBar;
+class QTreeWidget;
+class QListWidget;
+class QTabWidget;
+class QScrollArea;
+class QLabel;
+class MapCanvas;
+
+class MapWorkspace final : public QWidget {
+public:
+    explicit MapWorkspace(QWidget* parent=nullptr);
+    void setEditor(il::MapEdit* editor);
+    void setProjectOpen(bool open);
+    void setMapName(const QString& name);
+    void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);
+    void notifyChange();
+    std::function<void()> changed;
+private:
+    MapCanvas* canvas_=nullptr;
+    QTreeWidget* maps_;
+    QTabWidget* tabs_;
+    QScrollArea* scroll_;
+    QLabel* coordinates_;
+    il::MapEdit* editor_=nullptr;
+    int layer_=0;
+    il::TileId brush_=1;
+    void selectBrush(il::TileId id);
+};

@@ -1,4 +1,5 @@
 #include "project_io.hpp"
+#include "map_workspace.hpp"
 #include <QApplication>
 #include <QMainWindow>
 #include <QMenuBar>
@@ -42,10 +43,9 @@ class EditorWindow final : public QMainWindow {
 public:
     EditorWindow() {
         resize(1100,720);
-        label_ = new QLabel;
-        label_->setAlignment(Qt::AlignCenter);
-        label_->setTextFormat(Qt::PlainText);
-        setCentralWidget(label_);
+        workspace_ = new MapWorkspace(this);
+        setCentralWidget(workspace_);
+        workspace_->changed = [this]{ dirty_=true; refresh(); };
         auto* file = menuBar()->addMenu("&File");
         auto* create = file->addAction("&New Project...");
         create->setShortcut(QKeySequence::New);
@@ -55,7 +55,7 @@ public:
         connect(open,&QAction::triggered,this,[this]{ openProject(); });
         close_ = file->addAction("&Close Project");
         connect(close_,&QAction::triggered,this,[this]{
-            if (confirmDiscard()) { document_.reset(); path_.clear(); dirty_=false; refresh(); }
+            if (confirmDiscard()) { workspace_->setEditor(nullptr); edits_.reset(); document_.reset(); path_.clear(); dirty_=false; refresh(); }
         });
         file->addSeparator();
         save_ = file->addAction("&Save Project");
@@ -68,6 +68,21 @@ public:
         auto* quit = file->addAction("E&xit");
         quit->setShortcut(QKeySequence::Quit);
         connect(quit,&QAction::triggered,this,&QWidget::close);
+        auto* edit = menuBar()->addMenu("&Edit");
+        undo_ = edit->addAction("&Undo");
+        undo_->setShortcut(QKeySequence::Undo);
+        connect(undo_,&QAction::triggered,this,[this]{ if (edits_ && edits_->undo()) workspace_->notifyChange(); });
+        redo_ = edit->addAction("&Redo");
+        redo_->setShortcut(QKeySequence::Redo);
+        connect(redo_,&QAction::triggered,this,[this]{ if (edits_ && edits_->redo()) workspace_->notifyChange(); });
+        auto* draw=menuBar()->addMenu("&Draw");
+        auto* layer=menuBar()->addMenu("&Layer");
+        auto* scale=menuBar()->addMenu("&Scale");
+        auto* tools=addToolBar("Map tools");
+        tools->setMovable(false);
+        tools->addAction(create); tools->addAction(open); tools->addAction(save_);
+        tools->addSeparator(); tools->addAction(undo_); tools->addAction(redo_);
+        workspace_->installActions(draw,layer,scale,tools);
         auto* game = menuBar()->addMenu("&Game");
         auto* test = game->addAction("Test runtime");
         test->setShortcut(QKeySequence(Qt::Key_F12));
@@ -83,7 +98,12 @@ public:
         try {
             createDocument(QStringLiteral("Smoke test"));
             if (!dirty_ || !save_->isEnabled() || !saveAs_->isEnabled()) return false;
-            document_->map.setTile(1,1,3,123);
+            if (!edits_->apply({{1,1,3,123}})) return false;
+            workspace_->notifyChange();
+            if (!undo_->isEnabled()) return false;
+            undo_->trigger();
+            if (edits_->grid().tile(1,1,3)!=0 || !redo_->isEnabled()) return false;
+            redo_->trigger();
             writeDocument(target);
             if (dirty_ || path_ != target) return false;
             readDocument(target);
@@ -108,7 +128,9 @@ private:
     std::optional<il::ProjectDocument> document_;
     QString path_;
     bool dirty_ = false;
-    QLabel* label_ = nullptr;
+    MapWorkspace* workspace_ = nullptr;
+    std::optional<il::MapEdit> edits_;
+    QAction *undo_ = nullptr, *redo_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
 
     void refresh() {
@@ -116,15 +138,17 @@ private:
         save_->setEnabled(open);
         saveAs_->setEnabled(open);
         close_->setEnabled(open);
+        undo_->setEnabled(edits_ && edits_->canUndo());
+        redo_->setEnabled(edits_ && edits_->canRedo());
+        workspace_->setProjectOpen(open);
         const auto title = open ? fromUtf8(document_->project.title) : QStringLiteral("No project");
         setWindowTitle(title + QStringLiteral("[*] - RPG Maker IL"));
         setWindowModified(dirty_);
         if (open) {
-            label_->setText(QStringLiteral("%1\n%2 x %3 tiles\nMap editor not implemented yet")
-                .arg(title).arg(document_->map.width()).arg(document_->map.height()));
+            workspace_->setMapName(QStringLiteral("MAP001"));
             statusBar()->showMessage(path_.isEmpty() ? QStringLiteral("Unsaved project") : path_);
         } else {
-            label_->setText(QStringLiteral("RPG Maker IL\nNo project open"));
+            workspace_->setMapName(QString());
             statusBar()->showMessage(QStringLiteral("Foundation build"));
         }
     }
@@ -135,7 +159,11 @@ private:
         auto error = il::validate(p);
         if (!error.empty()) throw std::invalid_argument(error);
         il::ProjectDocument next{p,il::MapGrid(p.width,p.height)};
+        il::MapEdit nextEdit(next.map);
+        workspace_->setEditor(nullptr);
         document_ = std::move(next);
+        edits_ = std::move(nextEdit);
+        workspace_->setEditor(&*edits_);
         path_.clear();
         dirty_=true;
         refresh();
@@ -143,7 +171,11 @@ private:
 
     void readDocument(const QString& path) {
         auto next = il::loadProject(nativePath(path));
+        il::MapEdit nextEdit(next.map);
+        workspace_->setEditor(nullptr);
         document_ = std::move(next);
+        edits_ = std::move(nextEdit);
+        workspace_->setEditor(&*edits_);
         path_=path;
         dirty_=false;
         refresh();
@@ -151,7 +183,9 @@ private:
 
     void writeDocument(const QString& path) {
         if (!document_) throw std::logic_error("No project open");
-        il::saveProject(nativePath(path),*document_);
+        il::ProjectDocument snapshot{document_->project,edits_->grid()};
+        il::saveProject(nativePath(path),snapshot);
+        document_->map = std::move(snapshot.map);
         path_=path;
         dirty_=false;
         refresh();
