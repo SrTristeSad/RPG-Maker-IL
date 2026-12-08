@@ -55,4 +55,33 @@ std::array<PixelRect,4> a2SourceRects(TileId id,std::uint8_t mask) {
         rects[i]={x+quarters[i].sourceX*24,y+quarters[i].sourceY*24,24,24};
     return rects;
 }
+bool isA1Tile(TileId id) noexcept { return id>=a1TileBase && id<a1TileBase+a1TileCount; }
+bool isWaterfall(TileId id) noexcept {
+    return isA1Tile(id) && id-a1TileBase>=5 && (id-a1TileBase)%2==1;
+}
+std::array<PixelRect,4> a1SourceRects(TileId id,std::uint8_t mask,std::uint32_t tick) {
+    if (!isA1Tile(id)) throw std::invalid_argument("Not an A1 tile ID");
+    const int k=static_cast<int>(id-a1TileBase);
+    // Source-block origins in pixels. Animated floor blocks span 288x144;
+    // static floor blocks and waterfall strips span 96x144.
+    constexpr std::array<int,16> bx{0,0,288,288,384,672,384,672,0,288,0,288,384,672,384,672};
+    constexpr std::array<int,16> by{0,144,0,144,0,0,144,144,288,288,432,432,288,288,432,432};
+    constexpr std::array<int,4> waterFrames{0,1,2,1};
+    int x=bx[k],y=by[k];
+    std::array<PixelRect,4> result{};
+    if (isWaterfall(id)) {
+        y+=static_cast<int>(tick%3)*48;
+        for (int i=0;i<4;++i) {
+            const bool right=i%2!=0;
+            const int qx=right ? ((mask&East)?1:3) : ((mask&West)?2:0);
+            result[i]={x+qx*24,y+(i/2)*24,24,24};
+        }
+    } else {
+        if (k!=2 && k!=3) x+=waterFrames[tick%4]*96;
+        const auto q=floorQuarters(mask);
+        for(std::size_t i=0;i<q.size();++i)
+            result[i]={x+q[i].sourceX*24,y+q[i].sourceY*24,24,24};
+    }
+    return result;
+}
 }

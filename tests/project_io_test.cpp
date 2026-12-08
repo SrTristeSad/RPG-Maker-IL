@@ -37,6 +37,7 @@ int main() {
     doc.sheets[il::a2SheetSlot]=header;
     CHECK(rejects([&]{il::validateSheets(doc.sheets);}));
     doc.sheets[il::a2SheetSlot]=a2;
+    doc.sheets[il::a1SheetSlot]=a2;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);

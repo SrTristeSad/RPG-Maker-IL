@@ -24,7 +24,13 @@ std::array<FloorQuarter,4> floorQuarters(std::uint8_t mask) noexcept;
 constexpr TileId a2TileBase=4096;
 constexpr int a2TileCount=32;
 bool isA2Tile(TileId id) noexcept;
+constexpr TileId a1TileBase=4160;
+constexpr int a1TileCount=16;
+bool isA1Tile(TileId id) noexcept;
+bool isWaterfall(TileId id) noexcept;
 struct PixelRect { int x,y,width,height; };
 // Compute 4 source rectangles from one standard 768 x 576 A2 sheet.
 std::array<PixelRect,4> a2SourceRects(TileId id,std::uint8_t mask);
+// Tick is a nonnegative animation counter, not a saved tile variant.
+std::array<PixelRect,4> a1SourceRects(TileId id,std::uint8_t mask,std::uint32_t tick);
 }

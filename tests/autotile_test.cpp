@@ -39,5 +39,16 @@ int main(){
     bool rejected=false;
     try{a2SourceRects(0,0);}catch(const std::invalid_argument&){rejected=true;}
     CHECK(rejected);
+    for (TileId tile=a1TileBase;tile<a1TileBase+a1TileCount;++tile)
+        for (unsigned tick=0;tick<12;++tick)
+            for (unsigned mask=0;mask<256;++mask)
+                for (const auto& r:a1SourceRects(tile,static_cast<std::uint8_t>(mask),tick))
+                    CHECK(r.x>=0 && r.y>=0 && r.x+24<=768 && r.y+24<=576);
+    CHECK(!isWaterfall(a1TileBase+3) && isWaterfall(a1TileBase+5));
+    CHECK(a1SourceRects(a1TileBase,255,1)[0].x-a1SourceRects(a1TileBase,255,0)[0].x==96);
+    CHECK(a1SourceRects(a1TileBase,255,3)[0].x==a1SourceRects(a1TileBase,255,1)[0].x);
+    CHECK(a1SourceRects(a1TileBase+2,255,2)[0].x==a1SourceRects(a1TileBase+2,255,0)[0].x);
+    CHECK(a1SourceRects(a1TileBase+5,255,2)[0].y-a1SourceRects(a1TileBase+5,255,0)[0].y==96);
+    CHECK(a1SourceRects(a1TileBase+5,West,0)[0].x!=a1SourceRects(a1TileBase+5,0,0)[0].x);
     std::cout<<"Autotile masks and source rectangles passed\n";
 }

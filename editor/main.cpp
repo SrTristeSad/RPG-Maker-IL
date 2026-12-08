@@ -121,7 +121,10 @@ public:
             if (!a2buffer.open(QIODevice::WriteOnly) || !a2.save(&a2buffer,"PNG")) return false;
             a2buffer.close();
             document_->sheets[il::a2SheetSlot]=std::string(a2png.constData(),static_cast<std::size_t>(a2png.size()));
+            document_->sheets[il::a1SheetSlot]=document_->sheets[il::a2SheetSlot];
             workspace_->setSheets(MapWorkspace::decodeSheets(document_->sheets));
+            if (!edits_->rectangle(6,2,8,4,il::automaticLayer,il::a1TileBase)) return false;
+            if (il::floorMask(edits_->grid(),7,3,0)!=255) return false;
             if (!edits_->rectangle(2,2,4,4,il::automaticLayer,il::a2TileBase)) return false;
             if (il::floorMask(edits_->grid(),3,3,0)!=255) return false;
             if (!edits_->apply({{1,1,3,il::importedTileBase+1}})) return false;
@@ -134,7 +137,7 @@ public:
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if (dirty_ || document_->project.title != "Smoke test" ||
-                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase) return false;
+                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase) return false;
             try {
                 readDocument(QDir(temp.path()).filePath(QStringLiteral("missing.ilproject")));
                 return false;
@@ -275,7 +278,7 @@ private:
     void importTileset() {
         if (!document_) return;
         bool ok=false;
-        const QStringList slotsList{"B","C","D","E","A2 (Ground)"};
+        const QStringList slotsList{"B","C","D","E","A2 (Ground)","A1 (Animation)"};
         const auto selected=QInputDialog::getItem(this,"Import Tileset","Tileset tab:",slotsList,0,false,&ok);
         if (!ok) return;
         const int slot=slotsList.indexOf(selected);
