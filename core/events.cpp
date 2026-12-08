@@ -42,14 +42,15 @@ const CommonEvent* findCommon(const CommonEvents& common,int id){
 }
 // Expansion preserves balanced command blocks and the caller's event context.
 void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& common,
-                    std::vector<EventCommand>& output,std::vector<int>& stack,bool parallel){
+                    std::vector<EventCommand>& output,std::vector<int>& stack,bool parallel,std::size_t& visits){
     for(const auto& command:source){
+        if(++visits>maxExpandedCommands*2)throw std::invalid_argument("Common event expansion work limit exceeded");
         if(command.kind==CommandKind::CallCommon){
             const auto* target=findCommon(common,command.index);
             if(!target)throw std::invalid_argument("Unknown common event");
             if(stack.size()>=16 || std::find(stack.begin(),stack.end(),target->id)!=stack.end())
                 throw std::invalid_argument("Recursive or excessively nested common event");
-            stack.push_back(target->id);expandCommands(target->commands,common,output,stack,parallel);stack.pop_back();
+            stack.push_back(target->id);expandCommands(target->commands,common,output,stack,parallel,visits);stack.pop_back();
         }else{
             if(parallel && (command.kind==CommandKind::Text || command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer))
                 throw std::invalid_argument("Parallel common calls cannot show text, choices or transfer");
@@ -60,7 +61,8 @@ void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& 
 }
 std::vector<EventCommand> expanded(const std::vector<EventCommand>& source,const CommonEvents& common,bool parallel=false){
     std::vector<EventCommand> output;std::vector<int> stack;
-    expandCommands(source,common,output,stack,parallel);return output;
+    std::size_t visits=0;
+    expandCommands(source,common,output,stack,parallel,visits);return output;
 }
 }
 void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps,const CommonEvents& common) {

@@ -80,5 +80,12 @@ int main(){
     rejected=false;try{validateEvents({caller},maps,common);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     common.pop_back();
     rejected=false;try{validateEvents({caller},maps,common);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    CommonEvents fanout{{1,"Empty",{}}};
+    for(int id=2;id<=5;++id){
+        CommonEvent event{id,"Fanout"};
+        for(int i=0;i<32;++i)event.commands.push_back({CommandKind::CallCommon,"",{},id-1});
+        fanout.push_back(std::move(event));
+    }
+    rejected=false;try{validateEvents({},maps,fanout);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }
