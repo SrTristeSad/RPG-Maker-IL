@@ -1,7 +1,8 @@
 param(
     [string]$BuildDir = "build",
     [string]$Configuration = "Release",
-    [string]$Destination = "dist/RPG-Maker-IL"
+    [string]$Destination = "dist/RPG-Maker-IL",
+    [string]$QtRoot = $env:QT_ROOT_DIR
 )
 $ErrorActionPreference = "Stop"
 $release = Join-Path $BuildDir $Configuration
@@ -16,14 +17,17 @@ foreach ($name in @("il_editor.exe", "il_runtime.exe")) {
 Get-ChildItem (Join-Path $installed "bin") -Filter *.dll -File | Copy-Item -Destination $Destination -Force
 Get-ChildItem $release -Filter *.dll -File | Copy-Item -Destination $Destination -Force
 
+if (!$QtRoot) { throw "Set QT_ROOT_DIR to the prebuilt Qt MSVC installation." }
+$deploy = Join-Path $QtRoot "bin/windeployqt.exe"
+if (!(Test-Path $deploy)) { throw "Qt deployment tool not found: $deploy" }
+& $deploy --release --no-translations --dir $Destination (Join-Path $Destination "il_editor.exe")
+if ($LASTEXITCODE -ne 0) { throw "windeployqt failed: $LASTEXITCODE" }
 $plugins = Join-Path $Destination "platforms"
 New-Item -ItemType Directory -Path $plugins -Force | Out-Null
 foreach ($name in @("qwindows.dll", "qoffscreen.dll")) {
-    $plugin = Get-ChildItem $installed -Recurse -File -Filter $name |
-        Where-Object { $_.DirectoryName -notmatch '[\\/]debug[\\/]' -and $_.Directory.Name -eq "platforms" } |
-        Select-Object -First 1
-    if (!$plugin) { throw "Qt platform plugin missing: $name" }
-    Copy-Item $plugin.FullName $plugins -Force
+    $plugin = Join-Path $QtRoot ("plugins/platforms/" + $name)
+    if (!(Test-Path $plugin)) { throw "Qt platform plugin missing: $name" }
+    Copy-Item $plugin $plugins -Force
 }
 # Preserve the installed dependency copyright notices in the test bundle.
 Get-ChildItem (Join-Path $installed "share") -Directory | ForEach-Object {
