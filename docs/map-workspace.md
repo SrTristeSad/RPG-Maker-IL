@@ -11,3 +11,5 @@ The editor smoke test exercises map edits, undo/redo and persistence via actual 
 No claim of visual or feature parity yet. Auto layer, real tileset rendering/import,
 autotiles, region/shadow pen, event mode, multiple maps and multi-tile selection are
 pending. Dirty state is conservative after undo. The Windows GUI is not yet validated.
+
+Regular PNG tilesets can now be imported in Tools > Import Tileset PNG (B–E). Each image uses 48px cells and dimensions up to 768x768. Combined compressed PNG size limit: 2 MiB. Images are embedded in the project as hex strings; old files without the optional field remain readable. Imported IDs occupy 1024–2047 with a fixed 16-column stride per slot. These are internal IDs, not MZ-compatible IDs. Replacing a sheet changes its existing tile appearances. A tab remains placeholder-only; autotiles and runtime texture rendering remain pending.

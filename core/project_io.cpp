@@ -25,7 +25,30 @@ std::uint64_t integer(const Json& value, std::uint64_t max) {
     return result;
 }
 
+std::string toHex(std::string_view bytes) {
+    constexpr char digits[]="0123456789abcdef";
+    std::string result;
+    result.reserve(bytes.size()*2);
+    for (unsigned char b:bytes) { result+=digits[b>>4]; result+=digits[b&15]; }
+    return result;
+}
+std::string fromHex(std::string_view hex) {
+    if (hex.size()%2 || hex.size()>maxTilesetBytes*2)
+        throw std::invalid_argument("Invalid encoded PNG size");
+    auto digit=[](char c)->unsigned {
+        if (c>='0' && c<='9') return c-'0';
+        if (c>='a' && c<='f') return c-'a'+10;
+        throw std::invalid_argument("Invalid PNG encoding");
+    };
+    std::string bytes;
+    bytes.reserve(hex.size()/2);
+    for (std::size_t i=0;i<hex.size();i+=2)
+        bytes+=static_cast<char>((digit(hex[i])<<4)|digit(hex[i+1]));
+    return bytes;
+}
+
 void validateDocument(const ProjectDocument& d) {
+    validateSheets(d.sheets);
     const auto error = validate(d.project);
     if (!error.empty()) throw std::invalid_argument(error);
     if (d.project.title.size() > maxTitleBytes)
@@ -80,6 +103,9 @@ std::string encodeProject(const ProjectDocument& d) {
         {"tileSize",d.project.tileSize},
         {"layers",std::move(layers)}
     };
+    Json sheets=Json::array();
+    for (const auto& sheet:d.sheets) sheets.push_back(toHex(sheet));
+    root["tilesets"]=std::move(sheets);
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -117,7 +143,16 @@ ProjectDocument decodeProject(std::string_view text) {
             map.setTile(static_cast<int>(i % p.width),static_cast<int>(i / p.width),z,static_cast<TileId>(id));
         }
     }
-    return {std::move(p),std::move(map)};
+    TilesetSheets sheets{};
+    if (root.contains("tilesets")) {
+        const auto& encoded=root.at("tilesets");
+        if (!encoded.is_array() || encoded.size()!=sheets.size())
+            throw std::invalid_argument("Expected four tileset slots");
+        for (std::size_t i=0;i<sheets.size();++i)
+            sheets[i]=fromHex(encoded.at(i).get_ref<const std::string&>());
+        validateSheets(sheets);
+    }
+    return {std::move(p),std::move(map),std::move(sheets)};
 }
 
 ProjectDocument loadProject(const std::filesystem::path& path) {

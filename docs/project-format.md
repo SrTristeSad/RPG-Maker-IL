@@ -22,3 +22,5 @@ This format is provisional and not compatible with RPG Maker MZ project files.
 Multiple maps, resources, regions, shadows, events and database records will
 be added in later stages. No editor menu is connected to this API yet.
 nlohmann-json is used for JSON parsing, through CMake/vcpkg.
+
+Optional `tilesets` contains four hex-encoded PNG byte strings for tabs B–E. Missing field means four empty slots. Core checks PNG signature, IHDR and dimensions, and Qt checks actual decoding. Combined PNG size is limited to 2 MiB. The internal ID layout is described in map-workspace.md.

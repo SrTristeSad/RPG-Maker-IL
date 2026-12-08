@@ -2,6 +2,9 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QColor>
+#include <QImage>
+#include <QByteArray>
+#include <stdexcept>
 #include <QVariant>
 #include <QPoint>
 #include <QChar>
@@ -40,6 +43,19 @@ void drawTile(QPainter& p,const QRect& rect,il::TileId id) {
     p.setPen(tileColor(id).darker(120));
     p.drawRect(rect.adjusted(0,0,-1,-1));
 }
+bool drawImported(QPainter& p,const QRect& rect,il::TileId id,const MapWorkspace::SheetImages& sheets) {
+    if (id<il::importedTileBase || id>=il::importedTileBase+4*il::importedTilesPerSheet) return false;
+    const auto offset=id-il::importedTileBase;
+    const auto& image=sheets[offset/il::importedTilesPerSheet];
+    const auto index=offset%il::importedTilesPerSheet;
+    if (image.isNull()) return false;
+    // Fixed 16-column stride preserves tile coordinates when a sheet is resized.
+    const int x=static_cast<int>(index%16)*il::tilesetTileSize;
+    const int y=static_cast<int>(index/16)*il::tilesetTileSize;
+    if (x>=image.width() || y>=image.height()) return false;
+    p.drawImage(rect,image,QRect(x,y,il::tilesetTileSize,il::tilesetTileSize));
+    return true;
+}
 enum class Tool { Pencil, Rectangle, Ellipse, Fill };
 }
 
@@ -57,6 +73,7 @@ public:
                      editor ? editor->grid().height()*pixels : 1);
     }
     il::MapEdit* editor=nullptr;
+    const MapWorkspace::SheetImages* sheets=nullptr;
     int pixels=48;
     int layer=0;
     il::TileId brush=1;
@@ -80,7 +97,7 @@ protected:
                 auto id=grid.tile(x,y,z);
                 if (dragging && z==layer && preview(x,y)) id=brush;
                 p.setOpacity(z==layer ? 1.0 : 0.45);
-                drawTile(p,r,id);
+                if (!sheets || !drawImported(p,r,id,*sheets)) drawTile(p,r,id);
             }
             p.setOpacity(1.0);
             p.setPen(QColor(0,0,0,45));
@@ -210,6 +227,7 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     left->setMinimumWidth(190);
     scroll_=new QScrollArea(split);
     canvas_=new MapCanvas;
+    canvas_->sheets=&sheets_;
     scroll_->setWidget(canvas_);
     scroll_->setWidgetResizable(false);
     scroll_->setAlignment(Qt::AlignTop|Qt::AlignLeft);
@@ -226,6 +244,53 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
             QStringLiteral("MAP001  (%1, %2)  Layer %3  Tile %4").arg(pos.x()).arg(pos.y()).arg(layer_+1).arg(brush_));
     };
     setProjectOpen(false);
+}
+MapWorkspace::SheetImages MapWorkspace::decodeSheets(const il::TilesetSheets& sheets) {
+    il::validateSheets(sheets);
+    SheetImages images{};
+    for (std::size_t i=0;i<sheets.size();++i) {
+        if (sheets[i].empty()) continue;
+        const auto dimensions=il::pngSheetSize(sheets[i]);
+        images[i]=QImage::fromData(reinterpret_cast<const uchar*>(sheets[i].data()),
+            static_cast<int>(sheets[i].size()),"PNG");
+        if (images[i].isNull() || images[i].width()!=dimensions.width || images[i].height()!=dimensions.height)
+            throw std::invalid_argument("Cannot decode tileset PNG");
+    }
+    return images;
+}
+void MapWorkspace::setSheets(SheetImages images) {
+    canvas_->cancelStroke();
+    sheets_=std::move(images);
+    for (int t=1;t<5;++t) rebuildPalette(t);
+    pickBrush(1);
+    canvas_->update();
+}
+void MapWorkspace::rebuildPalette(int tab) {
+    auto* palette=qobject_cast<QListWidget*>(tabs_->widget(tab));
+    const QSignalBlocker blocker(palette);
+    palette->clear();
+    const auto add=[&](il::TileId id) {
+        QPixmap pix(36,36); pix.fill(QColor(240,240,240));
+        QPainter p(&pix);
+        if (!id) {p.setPen(Qt::darkGray);p.drawLine(0,0,35,35);p.drawLine(0,35,35,0);}
+        else if (!drawImported(p,pix.rect(),id,sheets_)) drawTile(p,pix.rect(),id);
+        p.end();
+        auto* item=new QListWidgetItem(QIcon(pix),QString::number(id),palette);
+        item->setData(Qt::UserRole,static_cast<quint32>(id));
+    };
+    add(0);
+    const auto& image=sheets_[tab-1];
+    if (!image.isNull()) {
+        for (int y=0;y<image.height()/48;++y)
+            for (int x=0;x<image.width()/48;++x)
+                add(il::importedTileBase+(tab-1)*il::importedTilesPerSheet+y*16+x);
+    } else {
+        for (int i=0;i<24;++i) {
+            if (tab==1 && i==0) continue;
+            add(static_cast<il::TileId>(tab*24+i+1));
+        }
+    }
+    palette->setCurrentRow(0);
 }
 void MapWorkspace::selectBrush(il::TileId id) {
     brush_=id;

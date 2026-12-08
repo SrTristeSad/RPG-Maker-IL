@@ -1,5 +1,8 @@
 #pragma once
 #include "map_edit.hpp"
+#include "tileset.hpp"
+#include <QImage>
+#include <array>
 #include <QWidget>
 #include <functional>
 class QMenu;
@@ -19,6 +22,9 @@ public:
     void setMapName(const QString& name);
     void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);
     void notifyChange();
+    using SheetImages = std::array<QImage,4>;
+    static SheetImages decodeSheets(const il::TilesetSheets& sheets);
+    void setSheets(SheetImages images);
     std::function<void()> changed;
 private:
     MapCanvas* canvas_=nullptr;
@@ -31,4 +37,6 @@ private:
     il::TileId brush_=1;
     void selectBrush(il::TileId id);
     void pickBrush(il::TileId id);
+    SheetImages sheets_{};
+    void rebuildPalette(int tab);
 };

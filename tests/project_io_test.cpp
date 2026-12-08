@@ -21,9 +21,18 @@ int main() {
     il::ProjectDocument doc{il::Project{"RPG \"IL\" \\ test",2,2},il::MapGrid(2,2)};
     doc.map.setTile(1,1,3,std::numeric_limits<il::TileId>::max());
     doc.map.setTile(0,1,1,12);
+    // Core validates IHDR size and preserves bytes; Qt validates complete PNG decoding.
+    std::string header("\x89PNG\r\n\x1a\n",8);
+    header.append("\0\0\0\x0d" "IHDR",8);
+    header.append("\0\0\0\x60\0\0\0\x30",8);
+    header.resize(33,'\0');
+    doc.sheets[0]=header;
+    CHECK(il::pngSheetSize(header).width==96 && il::pngSheetSize(header).height==48);
+    CHECK(rejects([&]{ il::pngSheetSize("not png"); }));
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
+    CHECK(decoded.sheets==doc.sheets);
     CHECK(decoded.project.width==2 && decoded.project.height==2);
     CHECK(decoded.map.tile(1,1,3)==std::numeric_limits<il::TileId>::max());
     CHECK(decoded.map.tile(0,1,1)==12 && decoded.map.tile(0,1,0)==0);
@@ -35,6 +44,7 @@ int main() {
         return rejects([&]{ il::decodeProject(changed); });
     };
     CHECK(invalid("\"version\":1","\"version\":2"));
+    CHECK(invalid("89504e47","zz504e47"));
     CHECK(invalid("\"width\":2","\"width\":257"));
     CHECK(invalid("\"width\":2","\"width\":0"));
     CHECK(invalid("4294967295","4294967296"));

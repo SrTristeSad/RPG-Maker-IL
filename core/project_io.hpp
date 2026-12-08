@@ -1,6 +1,7 @@
 #pragma once
 #include "project.hpp"
 #include "map_grid.hpp"
+#include "tileset.hpp"
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@ namespace il {
 struct ProjectDocument {
     Project project;
     MapGrid map;
+    TilesetSheets sheets{};
 };
 std::string encodeProject(const ProjectDocument& document);
 ProjectDocument decodeProject(std::string_view json);

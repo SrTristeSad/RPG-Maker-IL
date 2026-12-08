@@ -20,6 +20,10 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QTemporaryDir>
+#include <QFile>
+#include <QBuffer>
+#include <QImage>
+#include <QStringList>
 #include <filesystem>
 #include <optional>
 #include <utility>
@@ -56,7 +60,7 @@ public:
         connect(open,&QAction::triggered,this,[this]{ openProject(); });
         close_ = file->addAction("&Close Project");
         connect(close_,&QAction::triggered,this,[this]{
-            if (confirmDiscard()) { workspace_->setEditor(nullptr); edits_.reset(); document_.reset(); path_.clear(); dirty_=false; refresh(); }
+            if (confirmDiscard()) { workspace_->setEditor(nullptr); workspace_->setSheets({}); edits_.reset(); document_.reset(); path_.clear(); dirty_=false; refresh(); }
         });
         file->addSeparator();
         save_ = file->addAction("&Save Project");
@@ -84,6 +88,9 @@ public:
         tools->addAction(create); tools->addAction(open); tools->addAction(save_);
         tools->addSeparator(); tools->addAction(undo_); tools->addAction(redo_);
         workspace_->installActions(draw,layer,scale,tools);
+        auto* resource=menuBar()->addMenu("&Tools");
+        import_=resource->addAction("Import Tileset PNG...");
+        connect(import_,&QAction::triggered,this,[this]{ importTileset(); });
         auto* game = menuBar()->addMenu("&Game");
         auto* test = game->addAction("Test runtime");
         test->setShortcut(QKeySequence(Qt::Key_F12));
@@ -99,7 +106,15 @@ public:
         try {
             createDocument(QStringLiteral("Smoke test"));
             if (!dirty_ || !save_->isEnabled() || !saveAs_->isEnabled()) return false;
-            if (!edits_->apply({{1,1,3,123}})) return false;
+            QImage sheet(96,48,QImage::Format_ARGB32);
+            sheet.fill(Qt::green);
+            QByteArray png;
+            QBuffer buffer(&png);
+            if (!buffer.open(QIODevice::WriteOnly) || !sheet.save(&buffer,"PNG")) return false;
+            buffer.close();
+            document_->sheets[0]=std::string(png.constData(),static_cast<std::size_t>(png.size()));
+            workspace_->setSheets(MapWorkspace::decodeSheets(document_->sheets));
+            if (!edits_->apply({{1,1,3,il::importedTileBase+1}})) return false;
             workspace_->notifyChange();
             if (!undo_->isEnabled()) return false;
             undo_->trigger();
@@ -109,12 +124,12 @@ public:
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if (dirty_ || document_->project.title != "Smoke test" ||
-                document_->map.tile(1,1,3)!=123) return false;
+                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty()) return false;
             try {
                 readDocument(QDir(temp.path()).filePath(QStringLiteral("missing.ilproject")));
                 return false;
             } catch (const std::exception&) {
-                return document_ && path_ == target && document_->map.tile(1,1,3)==123;
+                return document_ && path_ == target && document_->map.tile(1,1,3)==il::importedTileBase+1 && !document_->sheets[0].empty();
             }
         } catch (const std::exception&) { return false; }
     }
@@ -131,7 +146,7 @@ private:
     bool dirty_ = false;
     MapWorkspace* workspace_ = nullptr;
     std::optional<il::MapEdit> edits_;
-    QAction *undo_ = nullptr, *redo_ = nullptr;
+    QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
 
     void refresh() {
@@ -139,6 +154,7 @@ private:
         save_->setEnabled(open);
         saveAs_->setEnabled(open);
         close_->setEnabled(open);
+        import_->setEnabled(open);
         undo_->setEnabled(edits_ && edits_->canUndo());
         redo_->setEnabled(edits_ && edits_->canRedo());
         workspace_->setProjectOpen(open);
@@ -160,11 +176,13 @@ private:
         auto error = il::validate(p);
         if (!error.empty()) throw std::invalid_argument(error);
         il::ProjectDocument next{p,il::MapGrid(p.width,p.height)};
+        auto images=MapWorkspace::decodeSheets(next.sheets);
         il::MapEdit nextEdit(next.map);
         workspace_->setEditor(nullptr);
         document_ = std::move(next);
         edits_ = std::move(nextEdit);
         workspace_->setEditor(&*edits_);
+        workspace_->setSheets(std::move(images));
         path_.clear();
         dirty_=true;
         refresh();
@@ -172,11 +190,13 @@ private:
 
     void readDocument(const QString& path) {
         auto next = il::loadProject(nativePath(path));
+        auto images=MapWorkspace::decodeSheets(next.sheets);
         il::MapEdit nextEdit(next.map);
         workspace_->setEditor(nullptr);
         document_ = std::move(next);
         edits_ = std::move(nextEdit);
         workspace_->setEditor(&*edits_);
+        workspace_->setSheets(std::move(images));
         path_=path;
         dirty_=false;
         refresh();
@@ -184,7 +204,7 @@ private:
 
     void writeDocument(const QString& path) {
         if (!document_) throw std::logic_error("No project open");
-        il::ProjectDocument snapshot{document_->project,edits_->grid()};
+        il::ProjectDocument snapshot{document_->project,edits_->grid(),document_->sheets};
         il::saveProject(nativePath(path),snapshot);
         document_->map = std::move(snapshot.map);
         path_=path;
@@ -240,6 +260,37 @@ private:
         if (target.isEmpty() || !confirmDiscard()) return;
         try { readDocument(target); }
         catch (const std::exception& error) { showError(QStringLiteral("Open failed"),error); }
+    }
+
+    void importTileset() {
+        if (!document_) return;
+        bool ok=false;
+        const QStringList slotsList{"B","C","D","E"};
+        const auto selected=QInputDialog::getItem(this,"Import Tileset","Tileset tab:",slotsList,0,false,&ok);
+        if (!ok) return;
+        const int slot=slotsList.indexOf(selected);
+        if (slot<0 || slot>=4) return;
+        const auto path=QFileDialog::getOpenFileName(this,"Import Tileset PNG",{}, "PNG image (*.png)");
+        if (path.isEmpty()) return;
+        try {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly) || file.size()>static_cast<qint64>(il::maxTilesetBytes))
+                throw std::runtime_error("Cannot read PNG or file exceeds 2 MiB");
+            const auto bytes=file.read(static_cast<qint64>(il::maxTilesetBytes)+1);
+            if (file.error()!=QFileDevice::NoError || !file.atEnd())
+                throw std::runtime_error("Cannot read complete PNG");
+            auto next=document_->sheets;
+            next[slot]=std::string(bytes.constData(),static_cast<std::size_t>(bytes.size()));
+            auto images=MapWorkspace::decodeSheets(next);
+            if (!document_->sheets[slot].empty() &&
+                QMessageBox::question(this,"Replace tileset",
+                    "Existing tiles using this sheet will use the replacement image. Continue?",
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+            document_->sheets=std::move(next);
+            workspace_->setSheets(std::move(images));
+            dirty_=true;
+            refresh();
+        } catch (const std::exception& error) { showError("Tileset import failed",error); }
     }
 
     void startRuntime() {
