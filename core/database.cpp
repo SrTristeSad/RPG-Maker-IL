@@ -40,7 +40,24 @@ AnimationFrame animationFrame(const AnimationRecord& a,int frame){
 int animationDurationMs(const AnimationRecord& a){
     animationFrame(a,0);return (a.frames*1000+a.fps-1)/a.fps;
 }
+AnimationFrame sideViewFrame(std::string_view png,int motion,int frame){
+    const auto size=pngImageSize(png);
+    if(size.width%9 || size.height%6 || motion<0 || motion>=18 || frame<0 || frame>=3)
+        throw std::invalid_argument("Invalid side-view sheet or frame (expected 9 x 6)");
+    const int w=size.width/9,h=size.height/6;
+    return {(motion/6*3+frame)*w,(motion%6)*h,w,h};
+}
 void validateDatabase(const Database& db){
+    std::size_t graphics=0;
+    const auto graphic=[&](const std::string& png,bool sheet){
+        if(png.empty())return;
+        if(png.size()>maxBattleGraphicsBytes-graphics)throw std::invalid_argument("Battle graphics budget exceeded");
+        if(sheet)sideViewFrame(png,0,0);else pngImageSize(png);
+        graphics+=png.size();
+    };
+    graphic(db.system.battlebackPng,false);
+    for(const auto& a:db.actors)graphic(a.battleSpritePng,true);
+    for(const auto& e:db.enemies)graphic(e.battleSpritePng,false);
     validateRecords(db.animations);
     std::size_t bytes=0;
     for(const auto& a:db.animations){

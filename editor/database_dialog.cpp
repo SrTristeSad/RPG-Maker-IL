@@ -40,6 +40,29 @@ bool acceptDialog(QDialog& dialog,QVBoxLayout* layout){
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     return dialog.exec()==QDialog::Accepted;
 }
+bool editBattleGraphic(QWidget* parent,std::string& png,bool sheet){
+    QDialog dialog(parent);dialog.setWindowTitle(sheet?"Side-view Battler":"Battle Graphic");dialog.resize(480,360);
+    auto staged=png;auto* layout=new QVBoxLayout(&dialog);
+    auto* preview=new QLabel;preview->setAlignment(Qt::AlignCenter);preview->setMinimumHeight(180);layout->addWidget(preview,1);
+    auto* note=new QLabel(sheet?"PNG: 9 columns x 6 rows, max 768 x 768":"PNG: max 768 x 768");layout->addWidget(note);
+    auto refresh=[&]{
+        QImage image;if(!staged.empty())image.loadFromData(reinterpret_cast<const uchar*>(staged.data()),static_cast<int>(staged.size()),"PNG");
+        if(image.isNull()){preview->setText("No graphic");return;}
+        preview->setPixmap(QPixmap::fromImage(image.scaled(420,220,Qt::KeepAspectRatio,Qt::FastTransformation)));
+    };
+    auto* row=new QHBoxLayout;layout->addLayout(row);auto* import=new QPushButton("Import PNG...");auto* clear=new QPushButton("Clear");row->addWidget(import);row->addWidget(clear);
+    QObject::connect(import,&QPushButton::clicked,&dialog,[&]{
+        const auto path=QFileDialog::getOpenFileName(&dialog,"Import Graphic",QString(),"PNG (*.png)");if(path.isEmpty())return;
+        QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>static_cast<qint64>(il::maxTilesetBytes)){QMessageBox::warning(&dialog,"Graphic","Invalid file size");return;}
+        const auto bytes=file.readAll();std::string next(bytes.constData(),static_cast<std::size_t>(bytes.size()));
+        try{if(sheet)il::sideViewFrame(next,0,0);else il::pngImageSize(next);}
+        catch(const std::exception& error){QMessageBox::warning(&dialog,"Graphic",QString::fromUtf8(error.what()));return;}
+        QImage decoded;if(!decoded.loadFromData(bytes,"PNG")){QMessageBox::warning(&dialog,"Graphic","Cannot decode PNG");return;}
+        staged=std::move(next);refresh();
+    });
+    QObject::connect(clear,&QPushButton::clicked,&dialog,[&]{staged.clear();refresh();});
+    refresh();if(!acceptDialog(dialog,layout))return false;png=std::move(staged);return true;
+}
 bool editActor(QWidget* parent,il::ActorRecord& a,const il::Database& db){
     if(db.classes.empty()){QMessageBox::warning(parent,"Actors","Create a class first.");return false;}
     QDialog dialog(parent);dialog.setWindowTitle("Actor");dialog.resize(470,360);
@@ -63,7 +86,10 @@ bool editActor(QWidget* parent,il::ActorRecord& a,const il::Database& db){
         for(const auto& item:db.armors)if(static_cast<int>(item.slot)==i)armor[i]->addItem(str(item.name),static_cast<quint32>(item.id));
         armor[i]->setCurrentIndex(armor[i]->findData(static_cast<quint32>(a.armorIds[i])));form->addRow(labels[i],armor[i]);
     }
+    auto battleSprite=a.battleSpritePng;auto* graphic=new QPushButton("Side-view Battler...");
+    form->addRow(graphic);QObject::connect(graphic,&QPushButton::clicked,&dialog,[&]{editBattleGraphic(&dialog,battleSprite,true);});
     if(!acceptDialog(dialog,layout))return false;
+    a.battleSpritePng=std::move(battleSprite);
     a.weaponId=weapon->currentData().toUInt();
     for(int i=0;i<4;++i)a.armorIds[i]=armor[i]->currentData().toUInt();
     a.name=utf8(name->text().trimmed());a.nickname=utf8(nick->text());a.profile=utf8(profile->toPlainText());
@@ -261,6 +287,10 @@ bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
     auto* exp=number(0,il::maxReward,enemy.exp);auto* gold=number(0,il::maxReward,enemy.gold);
     form->addRow("EXP",exp);form->addRow("Gold",gold);auto combat=enemy.combat;auto* combatButton=new QPushButton("Combat Traits...");form->addRow(combatButton);
     QObject::connect(combatButton,&QPushButton::clicked,&dialog,[&]{editCombatTraits(&dialog,combat,db);});tabs->addTab(basic,"General");
+    auto battleSprite=enemy.battleSpritePng;auto* graphicTab=new QWidget;auto* graphicsLayout=new QVBoxLayout(graphicTab);
+    auto* graphic=new QPushButton("Enemy Battler PNG...");graphicsLayout->addWidget(graphic);graphicsLayout->addStretch();
+    QObject::connect(graphic,&QPushButton::clicked,&dialog,[&]{editBattleGraphic(&dialog,battleSprite,false);});
+    tabs->addTab(graphicTab,"Graphics");
     auto* actions=new QWidget;auto* actionLayout=new QVBoxLayout(actions);
     actionLayout->addWidget(new QLabel("Available skills (basic attack remains available)"));
     auto* skills=new QListWidget;actionLayout->addWidget(skills);
@@ -294,7 +324,7 @@ bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
     tabs->addTab(rewards,"Drops");
     if(!acceptDialog(dialog,layout))return false;
     enemy.name=utf8(name->text().trimmed());for(int i=0;i<8;++i)enemy.parameters[i]=fields[i]->value();
-    enemy.combat=std::move(combat);enemy.exp=exp->value();enemy.gold=gold->value();enemy.skills.clear();enemy.drops.clear();enemy.actions=std::move(actionRules);
+    enemy.battleSpritePng=std::move(battleSprite);enemy.combat=std::move(combat);enemy.exp=exp->value();enemy.gold=gold->value();enemy.skills.clear();enemy.drops.clear();enemy.actions=std::move(actionRules);
     for(int i=0;i<skills->count();++i)if(skills->item(i)->checkState()==Qt::Checked)enemy.skills.push_back(skills->item(i)->data(Qt::UserRole).toUInt());
     for(int i=0;i<3;++i)if(kind[i]->currentIndex()!=0)enemy.drops.push_back({static_cast<il::DropKind>(kind[i]->currentIndex()-1),record[i]->currentData().toUInt(),chance[i]->value()});
     return true;
@@ -459,6 +489,9 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
     tabs->addTab(commonTab,"Common Events");
     auto* system1=new QWidget;auto* form1=new QFormLayout(system1);
     auto* gold=number(0,il::maxReward,staged.system.startingGold);form1->addRow("Starting Gold",gold);
+    auto* sideView=new QCheckBox;sideView->setChecked(staged.system.sideView);form1->addRow("Side-view battle",sideView);
+    auto background=staged.system.battlebackPng;auto* backgroundButton=new QPushButton("Battle Background...");
+    form1->addRow(backgroundButton);QObject::connect(backgroundButton,&QPushButton::clicked,&dialog,[&]{editBattleGraphic(&dialog,background,false);});
     tabs->addTab(system1,"System 1");
     auto* system2=new QWidget;auto* form2=new QFormLayout(system2);
     auto* encounters=new QCheckBox;encounters->setChecked(staged.system.encountersEnabled);
@@ -486,13 +519,13 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
-        auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();next.system.agilityOrder=agility->isChecked();
+        auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();next.system.agilityOrder=agility->isChecked();next.system.sideView=sideView->isChecked();next.system.battlebackPng=background;
         for(std::size_t i=0;i<entries.size();++i)next.system.terms[i]=utf8(entries[i]->text().trimmed());
         try{il::validateDatabase(next);auto candidate=document;candidate.database=next;candidate.commonEvents=common;candidate.properties=properties;
             il::validateEvents(candidate.events,il::mapInfos(candidate),candidate.commonEvents);il::validateRpgReferences(candidate);}
         catch(const std::exception& error){QMessageBox::warning(&dialog,"Database",QString::fromUtf8(error.what()));return;}
         changed=changed || next.system.startingGold!=staged.system.startingGold || next.system.encountersEnabled!=staged.system.encountersEnabled ||
-            next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.agilityOrder!=staged.system.agilityOrder || next.system.terms!=staged.system.terms;
+            next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.agilityOrder!=staged.system.agilityOrder || next.system.sideView!=staged.system.sideView || next.system.battlebackPng!=staged.system.battlebackPng || next.system.terms!=staged.system.terms;
         staged=std::move(next);dialog.accept();
     });
     if(dialog.exec()!=QDialog::Accepted || !changed)return false;

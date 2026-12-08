@@ -351,6 +351,57 @@ void renderField(SDL_Renderer* r,const FieldMenu& menu,const il::Party& party,co
     line(24,viewH-32,"1-4: actor | Up/Down: list | F9: Title | F10: Options | Tab/Esc: close");
     require(SDL_RenderPresent(r));
 }
+struct BattleGraphics {
+    TexturePtr background{nullptr,SDL_DestroyTexture};
+    std::map<il::RecordId,TexturePtr> actors,enemies;
+    static TexturePtr load(SDL_Renderer* r,const std::string& png){
+        TexturePtr texture(nullptr,SDL_DestroyTexture);if(png.empty())return texture;
+        const auto expected=il::pngImageSize(png);
+        auto* io=SDL_IOFromConstMem(png.data(),png.size());if(!io)throw std::runtime_error(SDL_GetError());
+        texture.reset(IMG_LoadTexture_IO(r,io,true));if(!texture)throw std::runtime_error(SDL_GetError());
+        float w=0,h=0;require(SDL_GetTextureSize(texture.get(),&w,&h));
+        if(w!=expected.width||h!=expected.height)throw std::runtime_error("Battle PNG size mismatch");
+        require(SDL_SetTextureScaleMode(texture.get(),SDL_SCALEMODE_NEAREST));require(SDL_SetTextureBlendMode(texture.get(),SDL_BLENDMODE_BLEND));return texture;
+    }
+    void init(SDL_Renderer* r,const il::Database& db){
+        background=load(r,db.system.battlebackPng);
+        for(const auto& a:db.actors)if(!a.battleSpritePng.empty())actors.emplace(a.id,load(r,a.battleSpritePng));
+        for(const auto& e:db.enemies)if(!e.battleSpritePng.empty())enemies.emplace(e.id,load(r,e.battleSpritePng));
+    }
+};
+SDL_FPoint enemyBattlePosition(const il::Database& db,const il::TroopMember& m){
+    const float x=static_cast<float>(std::clamp(m.x,48,viewW-120));
+    return {db.system.sideView?48.f+(x-48.f)*0.63f:x,static_cast<float>(std::clamp(m.y,72,viewH-220))};
+}
+SDL_FPoint actorBattlePosition(const il::Database& db,std::size_t i){
+    return db.system.sideView?SDL_FPoint{630.f+static_cast<float>(i%2)*64.f,245.f+static_cast<float>(i)*48.f}:SDL_FPoint{160.f+static_cast<float>(i)*160.f,viewH-205.f};
+}
+struct BattlePopups {
+    struct Entry {SDL_FPoint position;int amount;Uint64 start;};
+    const il::Battle* battle=nullptr;
+    std::vector<int> previousEnemy,previousActor;
+    std::vector<Entry> entries;
+    void clear(){battle=nullptr;previousEnemy.clear();previousActor.clear();entries.clear();}
+    void update(const il::Battle& current,const il::Party& party,const il::Database& db,Uint64 now){
+        if(battle!=&current){clear();battle=&current;}
+        auto sample=[&](std::vector<int>& previous,std::size_t size,auto hp,auto position){
+            if(previous.size()!=size){previous.resize(size);for(std::size_t i=0;i<size;++i)previous[i]=hp(i);return;}
+            for(std::size_t i=0;i<size;++i){const int delta=hp(i)-previous[i];if(delta)entries.push_back({position(i),delta,now});previous[i]=hp(i);}
+        };
+        sample(previousEnemy,current.enemies().size(),[&](std::size_t i){return current.enemies()[i].hp;},[&](std::size_t i){return enemyBattlePosition(db,current.members()[i]);});
+        sample(previousActor,party.actors.size(),[&](std::size_t i){return party.actors[i].battler.hp;},[&](std::size_t i){return actorBattlePosition(db,i);});
+        entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const Entry& e){return now-e.start>=850;}),entries.end());
+        if(entries.size()>64)entries.erase(entries.begin(),entries.end()-64);
+    }
+    void draw(SDL_Renderer* r,Uint64 now)const{
+        for(const auto& e:entries){
+            const float y=e.position.y-58.f-static_cast<float>(now-e.start)*0.045f;
+            const std::string text=(e.amount>0?"+":"")+std::to_string(e.amount);
+            require(SDL_SetRenderDrawColor(r,e.amount>0?105:255,e.amount>0?240:110,100,255));
+            require(SDL_RenderDebugText(r,e.position.x-text.size()*4.f,y,text.c_str()));
+        }
+    }
+};
 enum class BattleMenu { Attack, Skill, Item };
 std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,const il::Party& party,std::size_t actor){
     std::vector<il::RecordId> ids;
@@ -358,19 +409,37 @@ std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,c
     if(menu==BattleMenu::Item)for(const auto& item:db.items)if(party.count(il::DropKind::Item,item.id)>0)ids.push_back(item.id);
     return ids;
 }
-void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& party,const il::Database& db,BattleMenu menu=BattleMenu::Attack,std::size_t selected=0,const BattleAnimation* animation=nullptr,Uint64 now=0){
+void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& party,const il::Database& db,BattleMenu menu=BattleMenu::Attack,std::size_t selected=0,const BattleAnimation* animation=nullptr,Uint64 now=0,const BattleGraphics* graphics=nullptr,BattlePopups* popups=nullptr){
     require(SDL_SetRenderDrawColor(r,29,36,52,255));require(SDL_RenderClear(r));
+    if(graphics && graphics->background){SDL_FRect dst{0,0,viewW,viewH-150};require(SDL_RenderTexture(r,graphics->background.get(),nullptr,&dst));}
+    if(popups)popups->update(battle,party,db,now);
     require(SDL_SetRenderDrawColor(r,245,245,245,255));
     require(SDL_RenderDebugText(r,24,18,("Battle / "+il::term(db,il::Term::Round)+" "+std::to_string(battle.round())+" | "+il::term(db,il::Term::Gold)+": "+std::to_string(party.gold)).c_str()));
     for(std::size_t i=0;i<battle.enemies().size();++i){
         const auto& e=battle.enemies()[i];const auto& m=battle.members()[i];
         if(!e.alive())continue;
-        const float x=static_cast<float>(std::clamp(m.x,48,viewW-120)),y=static_cast<float>(std::clamp(m.y,72,viewH-220));
-        solid(r,{x-24,y-50,48,42},105,155,110);
+        const auto position=enemyBattlePosition(db,m);const float x=position.x,y=position.y;
+        SDL_Texture* sprite=nullptr;if(graphics){auto it=graphics->enemies.find(e.id);if(it!=graphics->enemies.end())sprite=it->second.get();}
+        if(sprite){float w=0,h=0;require(SDL_GetTextureSize(sprite,&w,&h));const float scale=std::min({1.f,220.f/w,230.f/h});w*=scale;h*=scale;
+            SDL_FRect dst{x-w/2,y-h,w,h};require(SDL_RenderTexture(r,sprite,nullptr,&dst));}
+        else solid(r,{x-24,y-50,48,42},105,155,110);
         if(db.system.showEnemyHP){solid(r,{x-30,y,60,5},70,70,70);
             solid(r,{x-30,y,60.0f*e.hp/e.parameters[0],5},90,200,100); }
         require(SDL_SetRenderDrawColor(r,245,245,245,255));
         require(SDL_RenderDebugText(r,x-30,y+8,("["+std::to_string(i+1)+"] "+e.name.substr(0,18)).c_str()));
+    }
+    if(db.system.sideView)for(std::size_t i=0;i<party.actors.size();++i){
+        const auto& actor=party.actors[i].battler;const auto pos=actorBattlePosition(db,i);
+        const auto* def=il::findActor(db,actor.id);
+        SDL_Texture* texture=nullptr;if(graphics){auto it=graphics->actors.find(actor.id);if(it!=graphics->actors.end())texture=it->second.get();}
+        if(texture && def){
+            const int motion=!actor.alive()?17:actor.guarding?3:actor.hp*4<actor.parameters[0]?14:1;
+            const int tick=static_cast<int>((now/150)%4);const int frame=tick==3?1:tick;
+            const auto src=il::sideViewFrame(def->battleSpritePng,motion,actor.alive()?frame:1);
+            const float scale=std::min(2.f,108.f/std::max(src.width,src.height));const float w=src.width*scale,h=src.height*scale;
+            texturePart(r,texture,{src.x,src.y,src.width,src.height},{pos.x-w/2,pos.y-h,w,h});
+        }else solid(r,{pos.x-15,pos.y-42,30,42},actor.alive()?85:80,actor.alive()?130:80,actor.alive()?220:80);
+        if(i==battle.actorTurn())solid(r,{pos.x-22,pos.y+2,44,3},240,210,90);
     }
     solid(r,{12,viewH-160,viewW-24,148},15,22,34);
     require(SDL_SetRenderDrawColor(r,245,245,245,255));
@@ -400,6 +469,7 @@ void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& part
         require(SDL_RenderDebugText(r,24,viewH-27,("A/S/I: "+il::term(db,il::Term::Attack)+"/"+il::term(db,il::Term::Skill)+"/"+il::term(db,il::Term::Item)+" | Up/Down: Select | 1-8: Target | G: "+il::term(db,il::Term::Guard)+(battle.canEscape()?" | F: Escape":"")).c_str()));
     }else require(SDL_RenderDebugText(r,24,viewH-30,"Enter: Return to map"));
     if(animation)animation->draw(r,now);
+    if(popups)popups->draw(r,now);
     require(SDL_RenderPresent(r));
 }
 il::ProjectDocument sampleProject(){
@@ -541,13 +611,14 @@ int main(int argc,char** argv){
         std::optional<il::Battle> battle;
         bool eventBattle=false,randomBattle=false;
         BattleAnimation battleAnimation;
+        BattleGraphics battleGraphics;battleGraphics.init(renderer.get(),document.database);BattlePopups battlePopups;
         BattleMenu battleMenu=BattleMenu::Attack;std::size_t selection=0;
         std::uint32_t battleSeed=1;
         if(smoke){
             battle.emplace(document.database,party,1);
-            renderBattle(renderer.get(),*battle,party,document.database);
+            renderBattle(renderer.get(),*battle,party,document.database,BattleMenu::Attack,0,nullptr,SDL_GetTicks(),&battleGraphics,&battlePopups);
             if(!battle->act(il::BattleAction::Attack,0) || battle->result()!=il::BattleResult::Victory || party.gold!=5)return 12;
-            battle.reset();
+            battle.reset();battlePopups.clear();
         }
         FieldMenu field;ShopMenu shop;bool shopOpen=false;
         const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
@@ -561,10 +632,10 @@ int main(int argc,char** argv){
             sequence.reset();party=std::move(loaded.party);sequence.state=std::move(loaded.state);
             mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
             parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
-            battle.reset();battleAnimation.clear();eventBattle=false;randomBattle=false;shopOpen=false;shop=ShopMenu{};
+            battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;shopOpen=false;shop=ShopMenu{};
         };
         auto newGame=[&]{
-            battle.reset();battleAnimation.clear();eventBattle=false;randomBattle=false;
+            battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;
             shopOpen=false;shop=ShopMenu{};field=FieldMenu{};
             for(auto& e:document.events)e.cell=originalEventPositions.at(e.id);
             sequence.reset();parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
@@ -756,14 +827,14 @@ int main(int argc,char** argv){
             }
             if(battle){
                 if(battleAnimation.active(now)){
-                    renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection,&battleAnimation,now);
+                    renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection,&battleAnimation,now,&battleGraphics,&battlePopups);
                     last=now;if(!smoke)SDL_Delay(16);continue;
                 }
                 battleAnimation.clear();
                 if(battle->result()!=il::BattleResult::Ongoing){
                     if(action){
                         const auto result=battle->result();
-                        battle.reset();
+                        battle.reset();battlePopups.clear();
                         if(eventBattle)sequence.finishBattle(result==il::BattleResult::Victory?1:result==il::BattleResult::Escaped?3:2);
                         else if(result==il::BattleResult::Defeat && randomBattle)front.show(Screen::GameOver);
                         else if(result==il::BattleResult::Defeat){party=il::createParty(document.database,startingActors);party.changeGold(document.database.system.startingGold);}
@@ -789,8 +860,8 @@ int main(int argc,char** argv){
                             std::vector<SDL_FPoint> positions;
                             if(animation){
                                 auto enemyPosition=[&](std::size_t i){
-                                    const auto& m=battle->members()[i];positions.push_back({static_cast<float>(std::clamp(m.x,48,viewW-120)),static_cast<float>(std::clamp(m.y,72,viewH-220))-26.f});};
-                                auto allyPosition=[&](std::size_t i){positions.push_back({160.f+static_cast<float>(i)*160.f,viewH-205.f});};
+                                    auto p=enemyBattlePosition(document.database,battle->members()[i]);p.y-=26.f;positions.push_back(p);};
+                                auto allyPosition=[&](std::size_t i){auto p=actorBattlePosition(document.database,i);if(document.database.system.sideView)p.y-=26.f;positions.push_back(p);};
                                 if(skill->scope==il::SkillScope::OneEnemy && target<battle->enemies().size())enemyPosition(target);
                                 else if(skill->scope==il::SkillScope::AllEnemies){for(std::size_t i=0;i<battle->enemies().size();++i)if(battle->enemies()[i].alive())enemyPosition(i);}
                                 else if(skill->scope==il::SkillScope::User)allyPosition(battle->actorTurn());
@@ -803,7 +874,7 @@ int main(int argc,char** argv){
                     }else if(action)battle->advanceRestrictedRound();
                     if(acted){battleMenu=BattleMenu::Attack;selection=0;}
                 }
-                if(battle)renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection,&battleAnimation,now);
+                if(battle)renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection,&battleAnimation,now,&battleGraphics,&battlePopups);
                 last=now;
                 if(!smoke)SDL_Delay(16);
                 continue;

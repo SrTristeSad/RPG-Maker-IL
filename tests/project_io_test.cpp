@@ -97,10 +97,14 @@ int main() {
     doc.database.skills[0].damage.variance=20;doc.database.skills[0].damage.stateId=1;
     doc.database.system.agilityOrder=true;doc.database.enemies[0].actions={{1,7,il::EnemyCondition::HpAtMost,50}};
     doc.database.skills[0].damage.repeats=3;doc.database.skills[0].damage.removeStateId=1;doc.database.states[0].hpRegen=-10;doc.database.states[0].mpRegen=5;
+    auto sv=header;sv.replace(16,8,std::string("\0\0\0\x5a\0\0\0\x3c",8));
+    doc.database.actors[0].battleSpritePng=sv;doc.database.enemies[0].battleSpritePng=header;doc.database.system.sideView=true;doc.database.system.battlebackPng=header;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.actors[0].battleSpritePng==sv&&decoded.database.enemies[0].battleSpritePng==header&&decoded.database.system.sideView&&decoded.database.system.battlebackPng==header);
+    const auto motion=il::sideViewFrame(sv,17,2);CHECK(motion.x==80&&motion.y==50&&motion.width==10&&motion.height==10);
     CHECK(decoded.database.skills[0].damage.repeats==3&&decoded.database.skills[0].damage.removeStateId==1&&decoded.database.states[0].hpRegen==-10&&decoded.database.states[0].mpRegen==5);
     CHECK(decoded.database.system.agilityOrder&&decoded.database.enemies[0].actions[0].rating==7&&decoded.database.enemies[0].actions[0].threshold==50);
     CHECK(decoded.database.classes[0].combat.hit==90 && decoded.database.enemies[0].combat.elements[0].percent==50);

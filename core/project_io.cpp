@@ -222,7 +222,7 @@ std::string encodeProject(const ProjectDocument& d) {
     };
     Json actors=Json::array(),classes=Json::array(),items=Json::array();
     for(const auto& a:d.database.actors)actors.push_back(Json{{"id",a.id},{"name",a.name},{"nickname",a.nickname},
-        {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel},{"weaponId",a.weaponId},{"armorIds",a.armorIds}});
+        {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel},{"weaponId",a.weaponId},{"armorIds",a.armorIds},{"battleSpritePng",toHex(a.battleSpritePng)}});
     for(const auto& c:d.database.classes){
         Json row={{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth},{"combat",encodeCombat(c.combat)}};
         if(c.learnings){Json list=Json::array();for(const auto& l:*c.learnings)list.push_back(Json::array({l.level,l.skillId}));row["learnings"]=std::move(list);}
@@ -240,7 +240,7 @@ std::string encodeProject(const ProjectDocument& d) {
     for(const auto& e:d.database.enemies){
         Json drops=Json::array();for(const auto& drop:e.drops)drops.push_back(Json::array({static_cast<int>(drop.kind),drop.id,drop.denominator}));
         Json actions=Json::array();for(const auto& a:e.actions)actions.push_back(Json::array({a.skillId,a.rating,static_cast<int>(a.condition),a.threshold}));
-        enemies.push_back(Json{{"id",e.id},{"name",e.name},{"parameters",e.parameters},{"exp",e.exp},{"gold",e.gold},{"skills",e.skills},{"drops",std::move(drops)},{"combat",encodeCombat(e.combat)},{"actions",std::move(actions)}});
+        enemies.push_back(Json{{"id",e.id},{"name",e.name},{"parameters",e.parameters},{"exp",e.exp},{"gold",e.gold},{"skills",e.skills},{"drops",std::move(drops)},{"combat",encodeCombat(e.combat)},{"actions",std::move(actions)},{"battleSpritePng",toHex(e.battleSpritePng)}});
     }
     for(const auto& troop:d.database.troops){
         Json members=Json::array();for(const auto& m:troop.members)members.push_back(Json::array({m.enemyId,m.x,m.y,m.hidden}));
@@ -268,7 +268,7 @@ std::string encodeProject(const ProjectDocument& d) {
     };
     root["database"]["types"]=Json{{"elements",encodeTypes(d.database.elements)},{"weapons",encodeTypes(d.database.weaponTypes)},{"armors",encodeTypes(d.database.armorTypes)}};
     root["database"]["system"]=Json{{"startingGold",d.database.system.startingGold},{"encountersEnabled",d.database.system.encountersEnabled},
-        {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"terms",d.database.system.terms}};
+        {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"sideView",d.database.system.sideView},{"battlebackPng",toHex(d.database.system.battlebackPng)},{"terms",d.database.system.terms}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -472,6 +472,7 @@ ProjectDocument decodeProject(std::string_view text) {
                 if(!ids.is_array()||ids.size()!=4)throw std::invalid_argument("Expected four armor slots");
                 for(std::size_t i=0;i<4;++i)actor.armorIds[i]=static_cast<RecordId>(integer(ids.at(i),maxRecordId));
             }
+            if(row.contains("battleSpritePng"))actor.battleSpritePng=fromHex(row.at("battleSpritePng").get_ref<const std::string&>());
             result.database.actors.push_back(std::move(actor));
         }
         for(const auto& row:readList("classes")){
@@ -528,6 +529,7 @@ ProjectDocument decodeProject(std::string_view text) {
                     e.actions.push_back({static_cast<RecordId>(integer(a.at(0),maxRecordId)),static_cast<int>(integer(a.at(1),9)),static_cast<EnemyCondition>(integer(a.at(2),3)),static_cast<int>(integer(a.at(3),9999))});
                 }
             }
+            if(row.contains("battleSpritePng"))e.battleSpritePng=fromHex(row.at("battleSpritePng").get_ref<const std::string&>());
             e.combat=readCombat(row);result.database.enemies.push_back(std::move(e));
         }
         if(db.contains("troops"))for(const auto& row:readList("troops")){
@@ -563,6 +565,8 @@ ProjectDocument decodeProject(std::string_view text) {
             settings.encountersEnabled=system.at("encountersEnabled").get<bool>();
             settings.showEnemyHP=system.at("showEnemyHP").get<bool>();
             if(system.contains("agilityOrder"))settings.agilityOrder=system.at("agilityOrder").get<bool>();
+            if(system.contains("sideView"))settings.sideView=system.at("sideView").get<bool>();
+            if(system.contains("battlebackPng"))settings.battlebackPng=fromHex(system.at("battlebackPng").get_ref<const std::string&>());
             const auto& terms=system.at("terms");
             if(!terms.is_array()||terms.size()!=settings.terms.size())throw std::invalid_argument("Invalid terms list");
             for(std::size_t i=0;i<settings.terms.size();++i)settings.terms[i]=terms.at(i).get<std::string>();

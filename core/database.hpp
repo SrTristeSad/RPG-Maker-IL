@@ -2,6 +2,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <cstdint>
 namespace il {
@@ -17,6 +18,7 @@ struct ActorRecord {
     int initialLevel=1,maxLevel=99;
     RecordId weaponId=0;
     std::array<RecordId,4> armorIds{}; // shield, head, body, accessory
+    std::string battleSpritePng; // 9 x 6 side-view sheet
 };
 struct SkillLearning {int level=1;RecordId skillId=0;};
 struct ElementRate {RecordId elementId=0;int percent=100;};
@@ -100,6 +102,7 @@ struct EnemyRecord {
     std::vector<EnemyDrop> drops;
     CombatTraits combat;
     std::vector<EnemyAction> actions;
+    std::string battleSpritePng;
 };
 struct TroopMember {
     RecordId enemyId=0;
@@ -131,6 +134,8 @@ struct SystemSettings {
     bool encountersEnabled=true;
     bool showEnemyHP=true;
     bool agilityOrder=false;
+    bool sideView=false;
+    std::string battlebackPng;
     std::array<std::string,static_cast<std::size_t>(Term::Count)> terms{
         "Lv","HP","MP","TP","Attack","Guard","Skill","Item","Gold","Round","(none)"};
 };
@@ -143,6 +148,9 @@ struct AnimationRecord {
 };
 struct AnimationFrame {int x,y,width,height;};
 constexpr std::size_t maxAnimationBytes=4*1024*1024;
+constexpr std::size_t maxBattleGraphicsBytes=4*1024*1024;
+// MZ-style 9 x 6 layout, motion 0..17, frame 0..2.
+AnimationFrame sideViewFrame(std::string_view png,int motion,int frame);
 AnimationFrame animationFrame(const AnimationRecord&,int frame);
 int animationDurationMs(const AnimationRecord&);
 struct Database {

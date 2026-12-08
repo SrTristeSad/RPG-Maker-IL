@@ -59,5 +59,9 @@ int main(){
     invalid=db;invalid.animations.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.animations[0].columns=5;CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.animations[0].frames=3;CHECK(rejects([&]{validateDatabase(invalid);}));
+    auto side=png;side.replace(16,8,std::string("\0\0\0\x5a\0\0\0\x3c",8));
+    db.actors[0].battleSpritePng=side;db.enemies[0].battleSpritePng=png;db.system.sideView=true;db.system.battlebackPng=png;validateDatabase(db);
+    CHECK(sideViewFrame(side,6,0).x==30&&sideViewFrame(side,6,0).y==0);
+    invalid=db;invalid.actors[0].battleSpritePng=png;CHECK(rejects([&]{validateDatabase(invalid);}));
     std::cout<<"Database tests passed\n";
 }
