@@ -79,5 +79,34 @@ int main() {
     caught=false;
     try { brush.stamp(stamps.grid(),-1,0,0); } catch(const std::out_of_range&) {caught=true;}
     CHECK(caught);
+    il::MapEdit automatic(il::MapGrid(4,4));
+    const int a=il::automaticLayer;
+    CHECK(automatic.apply({{1,1,a,1}}));
+    CHECK(automatic.apply({{1,1,a,1024}}));
+    CHECK(automatic.grid().tile(1,1,0)==1 && automatic.grid().tile(1,1,2)==1024);
+    CHECK(automatic.apply({{1,1,a,1025}}));
+    CHECK(!automatic.apply({{1,1,a,1025}}));
+    CHECK(automatic.apply({{1,1,a,1026}}));
+    CHECK(automatic.grid().tile(1,1,2)==1025 && automatic.grid().tile(1,1,3)==1026);
+    CHECK(automatic.undo() && automatic.grid().tile(1,1,2)==1024);
+    CHECK(automatic.redo() && automatic.grid().tile(1,1,3)==1026);
+    CHECK(automatic.apply({{1,1,a,2}}));
+    CHECK(automatic.grid().tile(1,1,0)==2 && automatic.grid().tile(1,1,3)==1026);
+    CHECK(automatic.apply({{1,1,a,0}}));
+    CHECK(automatic.grid().tile(1,1,0)==2 && automatic.grid().tile(1,1,2)==0 && automatic.grid().tile(1,1,3)==0);
+    CHECK(automatic.undo() && automatic.grid().tile(1,1,3)==1026);
+    CHECK(automatic.apply({{1,1,3,2000}}));
+    CHECK(automatic.grid().tile(1,1,2)==1025 && automatic.grid().tile(1,1,3)==2000);
+    CHECK(automatic.rectangle(0,0,3,3,a,5));
+    CHECK(automatic.grid().tile(3,3,0)==5 && automatic.grid().tile(1,1,3)==2000);
+    CHECK(automatic.flood(0,0,a,6));
+    CHECK(automatic.grid().tile(3,3,0)==6);
+    CHECK(automatic.ellipse(0,0,3,3,a,1028));
+    CHECK(automatic.grid().tile(1,1,3)==1028);
+    CHECK(automatic.undo() && automatic.grid().tile(1,1,3)==2000);
+    caught=false;
+    try { automatic.apply({{0,0,a,7},{-1,0,a,8}}); }
+    catch(const std::out_of_range&) {caught=true;}
+    CHECK(caught && automatic.grid().tile(0,0,0)==6);
     std::cout << "Map edit tests passed\n";
 }

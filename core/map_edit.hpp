@@ -1,11 +1,19 @@
 #pragma once
 #include "map_grid.hpp"
 #include <cstddef>
+#include <array>
 #include <vector>
 
 namespace il {
 // Inclusive tile bounds; tests cell centers against the ellipse.
 bool ellipseContains(int x,int y,int x1,int y1,int x2,int y2) noexcept;
+
+constexpr int automaticLayer = -1;
+using TileStack = std::array<TileId,MapGrid::layerCount>;
+// Foundation rules for ordinary ground and upper tiles. A2 decorations pending.
+bool isGroundTile(TileId tile) noexcept;
+TileStack automaticPlacement(TileStack before,TileId tile) noexcept;
+TileStack readTileStack(const MapGrid& map,int x,int y);
 
 struct TileEdit {
     int x, y, layer;

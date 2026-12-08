@@ -17,3 +17,5 @@ selection, automatic layer choice, autotile rules, regions, shadows, ellipse
 and persistence are not yet implemented. No MZ asset or source code is used.
 
 TileBrush stores a rectangular 1–16 by 1–16 row-major pattern. Its stamp method clips at right/bottom edges for valid origins, and shape/flood overloads repeat the pattern. The Qt canvas also clips negative stamp origins. Tile zero is an explicit erase. All changes use the existing transactional history.
+
+Automatic layer (-1) edits use the shared automaticPlacement function; each cell is resolved once before the history batch is applied. Mixed manual/auto batches are rejected. The current A placeholder ID range is 1–24; all other nonzero IDs are treated as upper tiles. This provisional classification will be replaced when A1–A5 metadata is implemented.

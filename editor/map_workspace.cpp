@@ -80,7 +80,7 @@ public:
     il::MapEdit* editor=nullptr;
     const MapWorkspace::SheetImages* sheets=nullptr;
     int pixels=48;
-    int layer=0;
+    int layer=il::automaticLayer;
     il::TileBrush brush{1};
     Tool tool=Tool::Pencil;
     std::function<void()> changed;
@@ -98,12 +98,14 @@ protected:
         for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x) {
             QRect r(x*pixels,y*pixels,pixels,pixels);
             p.fillRect(r,((x+y)%2) ? QColor(218,218,218) : QColor(238,238,238));
+            auto stack=il::readTileStack(grid,x,y);
+            if (const auto value=preview(x,y)) {
+                if (layer==il::automaticLayer) stack=il::automaticPlacement(stack,*value);
+                else stack[layer]=*value;
+            }
             for (int z=0;z<il::MapGrid::layerCount;++z) {
-                auto id=grid.tile(x,y,z);
-                if (z==layer) {
-                    if (const auto value=preview(x,y)) id=*value;
-                }
-                p.setOpacity(z==layer ? 1.0 : 0.45);
+                const auto id=stack[z];
+                p.setOpacity(layer==il::automaticLayer || z==layer ? 1.0 : 0.45);
                 if (!sheets || !drawImported(p,r,id,*sheets)) drawTile(p,r,id);
             }
             p.setOpacity(1.0);
@@ -117,7 +119,14 @@ protected:
         if (!inside(cell)) return;
         if (event->button()==Qt::RightButton) {
             cancelStroke();
-            if (picked) picked(editor->grid().tile(cell.x(),cell.y(),layer));
+            if (picked) {
+                if (layer==il::automaticLayer) {
+                    const auto stack=il::readTileStack(editor->grid(),cell.x(),cell.y());
+                    il::TileId id=0;
+                    for (auto value:stack) if(value) id=value;
+                    picked(id);
+                } else picked(editor->grid().tile(cell.x(),cell.y(),layer));
+            }
             return;
         }
         if (event->button()!=Qt::LeftButton) return;
@@ -177,7 +186,7 @@ private:
     QPoint start,last;
     std::map<std::pair<int,int>,il::TileId> stroke;
     QPoint cellAt(QPointF pos) const { return QPoint(static_cast<int>(std::floor(pos.x()/pixels)),static_cast<int>(std::floor(pos.y()/pixels))); }
-    bool inside(QPoint c) const { return editor && editor->grid().contains(c.x(),c.y(),layer); }
+    bool inside(QPoint c) const { return editor && editor->grid().contains(c.x(),c.y(),layer==il::automaticLayer?0:layer); }
     std::optional<il::TileId> preview(int x,int y) const {
         if (!dragging) return {};
         if (tool==Tool::Pencil) {
@@ -197,7 +206,7 @@ private:
         const int x=start.x()+anchor.x()*brush.width(), y=start.y()+anchor.y()*brush.height();
         // Clip stamps on every map edge, including origins left/above the map.
         for (int dy=0;dy<brush.height();++dy) for (int dx=0;dx<brush.width();++dx)
-            if (editor->grid().contains(x+dx,y+dy,layer)) stroke[{x+dx,y+dy}]=brush.at(dx,dy);
+            if (editor->grid().contains(x+dx,y+dy,layer==il::automaticLayer?0:layer)) stroke[{x+dx,y+dy}]=brush.at(dx,dy);
     }
     void addLine(QPoint a,QPoint b) {
         int x=a.x(),y=a.y(), dx=std::abs(b.x()-x),dy=-std::abs(b.y()-y);
@@ -257,7 +266,7 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     canvas_->picked=[this](il::TileId id){pickBrush(id);};
     canvas_->hovered=[this](QPoint pos){
         coordinates_->setText(pos.x()<0 ? QStringLiteral("Map") :
-            QStringLiteral("MAP001  (%1, %2)  Layer %3  Tile %4").arg(pos.x()).arg(pos.y()).arg(layer_+1).arg(brush_.at(0,0)));
+            QStringLiteral("MAP001  (%1, %2)  %3  Tile %4").arg(pos.x()).arg(pos.y()).arg(layer_==il::automaticLayer ? QStringLiteral("Auto") : QStringLiteral("Layer %1").arg(layer_+1)).arg(brush_.at(0,0)));
     };
     setProjectOpen(false);
 }
@@ -382,10 +391,10 @@ void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar
     toolbar->addSeparator();
     auto* layers=new QActionGroup(this);
     layers->setExclusive(true);
-    for (int z=0;z<4;++z) {
-        auto* action=layer->addAction(QStringLiteral("Layer %1").arg(z+1));
+    for (int z=il::automaticLayer;z<4;++z) {
+        auto* action=layer->addAction(z==il::automaticLayer ? QStringLiteral("Auto") : QStringLiteral("Layer %1").arg(z+1));
         action->setCheckable(true); layers->addAction(action); toolbar->addAction(action);
-        action->setChecked(z==0);
+        action->setChecked(z==il::automaticLayer);
         connect(action,&QAction::triggered,this,[this,z]{canvas_->cancelStroke();layer_=z;canvas_->layer=z;canvas_->update();});
     }
     toolbar->addSeparator();

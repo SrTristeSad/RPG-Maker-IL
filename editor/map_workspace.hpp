@@ -33,7 +33,7 @@ private:
     QScrollArea* scroll_;
     QLabel* coordinates_;
     il::MapEdit* editor_=nullptr;
-    int layer_=0;
+    int layer_=il::automaticLayer;
     il::TileBrush brush_{1};
     void selectBrush(il::TileId id);
     void selectPattern(il::TileBrush brush);
