@@ -39,5 +39,31 @@ int main(){
     rejected=false;try{validateEvents(badPage,maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     MapEvent hidden{4,1,{0,3},"Hidden"};hidden.pages={second};
     CHECK(!eventVisible(hidden,GameState{}));
+    MapEvent logic{5,1,{0,2},"Logic"};
+    EventPage logicPage;
+    logicPage.commands={
+        {CommandKind::Choice,"Yes\nNo",{},3},
+        {CommandKind::IfVariableEqual,"",{},3,1},
+        {CommandKind::IfSwitch,"",{},4,0},
+        {CommandKind::SelfSwitch,"",{},1,1},
+        {CommandKind::Else},{CommandKind::Text,"Wrong nested branch"},{CommandKind::End},
+        {CommandKind::Else},{CommandKind::Text,"No"},{CommandKind::End},
+        {CommandKind::Wait,"",{},1,100},
+        {CommandKind::Text,"Done"}
+    };
+    EventPage unlocked;unlocked.selfSwitch=1;unlocked.solid=false;
+    unlocked.commands={{CommandKind::Text,"Unlocked"}};
+    logic.pages={logicPage,unlocked};events.push_back(logic);validateEvents(events,maps);
+    EventSequence test;
+    test.begin(logic);CHECK(test.choices.size()==2 && test.active());
+    CHECK(!test.choose(2));CHECK(test.choose(0));
+    CHECK(test.state.selfSwitch(5,1) && !test.state.selfSwitch(6,1) && test.waitMs==100);
+    test.tick(99);CHECK(test.waitMs==1 && test.message.empty());
+    test.tick(1);CHECK(test.message=="Done");test.dismissMessage();CHECK(!test.active());
+    CHECK(activePage(logic,test.state)==&logic.pages[1]);test.begin(logic);CHECK(test.message=="Unlocked");
+    EventSequence no;no.begin(logic);CHECK(no.choose(1) && no.message=="No" && !no.state.selfSwitch(5,1));
+    no.dismissMessage();CHECK(no.waitMs==100);
+    auto invalid=events;invalid.back().pages[0].commands.pop_back();invalid.back().pages[0].commands.push_back({CommandKind::Else});
+    rejected=false;try{validateEvents(invalid,maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }

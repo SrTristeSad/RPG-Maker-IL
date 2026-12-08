@@ -61,14 +61,17 @@ int main() {
     doc.characterPng=sizedHeader(std::string("\0\0\0\x60\0\0\0\x80",8));
     doc.events.push_back({1,2,{1,1},"NPC",il::EventTrigger::Action,true,"Hello",il::PlayerStart{1,{0,0}}});
     il::EventPage page=il::legacyPage(doc.events[0]);
+    page.selfSwitch=2;
     page.switchId=3;page.variableId=2;page.variableMin=-10;
     page.commands.push_back({il::CommandKind::AddVariable,"",{},2,-5});
+    page.commands.push_back({il::CommandKind::Wait,"",{},1,100});
+    page.commands.push_back({il::CommandKind::Choice,"Yes\nNo",{},1});
     doc.events[0].pages.push_back(page);
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
-    CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].commands.back().value==-5);
+    CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands.back().kind==il::CommandKind::Choice && decoded.events[0].pages[0].commands[2].value==-5);
     CHECK(decoded.events.size()==1 && decoded.events[0].message=="Hello" && decoded.events[0].transfer && decoded.events[0].transfer->map==1);
     CHECK(decoded.playerStart && decoded.playerStart->map==2 && decoded.playerStart->cell.x==2 && decoded.playerStart->cell.y==3);
     CHECK(decoded.characterPng==doc.characterPng);

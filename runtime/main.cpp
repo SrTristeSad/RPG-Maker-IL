@@ -152,6 +152,20 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
         if(!line.empty())flush();
         require(SDL_RenderDebugText(r,28,viewH-25,"Enter / Space: continue"));
     }
+    if(!sequence.choices.empty()){
+        solid(r,{viewW-390,viewH-142,374,126},16,24,36,245);
+        require(SDL_SetRenderDrawColor(r,245,245,245,255));
+        for(std::size_t i=0;i<sequence.choices.size();++i){
+            std::string line=std::to_string(i+1)+". ";
+            for(unsigned char ch:sequence.choices[i]){
+                if((ch&0xc0)==0x80)continue;
+                line+=ch>=32 && ch<127?static_cast<char>(ch):'?';
+            }
+            if(line.size()>44)line.resize(44);
+            require(SDL_RenderDebugText(r,viewW-378,viewH-130+static_cast<float>(i)*19,line.c_str()));
+        }
+        require(SDL_RenderDebugText(r,viewW-378,viewH-28,"Choose with number keys 1-4"));
+    }
     require(SDL_RenderPresent(r));
 }
 il::ProjectDocument sampleProject(){
@@ -252,9 +266,15 @@ int main(int argc,char** argv){
         bool running=true;
         auto last=SDL_GetTicks();
         do{
-            SDL_Event event;bool action=false;
+            SDL_Event event;bool action=false;int choice=-1;
             while(SDL_PollEvent(&event)){
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE))running=false;
+                if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat){
+                    switch(event.key.key){
+                        case SDLK_1:choice=0;break;case SDLK_2:choice=1;break;
+                        case SDLK_3:choice=2;break;case SDLK_4:choice=3;break;default:break;
+                    }
+                }
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && (event.key.key==SDLK_RETURN || event.key.key==SDLK_SPACE || event.key.key==SDLK_Z))action=true;
             }
             const auto now=SDL_GetTicks();
@@ -264,9 +284,15 @@ int main(int argc,char** argv){
                 if(wasMoving && !player->moving()){
                     if(const auto* e=il::eventAt(document.events,mapId,player->cell());e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
                 }
-                sequence.advance();
+                sequence.tick(static_cast<int>(std::min<Uint64>(now-last,100)));
+                if(!sequence.active() && !player->moving()){
+                    for(const auto& e:document.events)if(e.map==mapId && il::eventTriggered(e,sequence.state,il::EventTrigger::Autorun)){
+                        sequence.begin(e);break;
+                    }
+                }
                 const bool busy=sequence.active();
-                if(action && !sequence.message.empty())sequence.dismissMessage();
+                if(choice>=0 && !sequence.choices.empty())sequence.choose(static_cast<std::size_t>(choice));
+                if(choice<0 && action && !sequence.message.empty())sequence.dismissMessage();
                 else if(action && !busy && !player->moving())
                     if(const auto* e=il::actionEvent(document.events,mapId,player->cell(),player->facing(),sequence.state))sequence.begin(*e);
                 if(auto target=sequence.takeTransfer())transfer(*target);

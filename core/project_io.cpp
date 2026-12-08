@@ -187,7 +187,7 @@ std::string encodeProject(const ProjectDocument& d) {
                     commands.push_back(std::move(item));
                 }
                 pages.push_back(Json{{"trigger",static_cast<int>(page.trigger)},{"solid",page.solid},{"switch",page.switchId},
-                    {"variable",page.variableId},{"minimum",page.variableMin},{"commands",std::move(commands)}});
+                    {"variable",page.variableId},{"minimum",page.variableMin},{"selfSwitch",page.selfSwitch},{"commands",std::move(commands)}});
             }
             record["pages"]=std::move(pages);
         }
@@ -284,7 +284,7 @@ ProjectDocument decodeProject(std::string_view text) {
                 static_cast<MapId>(integer(record.at("map"),maxMapId)),
                 {static_cast<int>(integer(record.at("x"),MapGrid::maxDimension-1)),static_cast<int>(integer(record.at("y"),MapGrid::maxDimension-1))},
                 record.at("name").get<std::string>(),
-                static_cast<EventTrigger>(integer(record.at("trigger"),1)),
+                static_cast<EventTrigger>(integer(record.at("trigger"),2)),
                 record.at("solid").get<bool>(),record.at("message").get<std::string>(),{}};
             if(record.contains("transfer")){
                 const auto& tr=record.at("transfer");
@@ -304,15 +304,16 @@ ProjectDocument decodeProject(std::string_view text) {
                 if(!pages.is_array() || pages.empty() || pages.size()>maxEventPages)throw std::invalid_argument("Invalid event pages");
                 for(const auto& p:pages){
                     EventPage page;
-                    page.trigger=static_cast<EventTrigger>(integer(p.at("trigger"),1));page.solid=p.at("solid").get<bool>();
+                    page.trigger=static_cast<EventTrigger>(integer(p.at("trigger"),2));page.solid=p.at("solid").get<bool>();
                     page.switchId=static_cast<int>(integer(p.at("switch"),maxGameValues));
                     page.variableId=static_cast<int>(integer(p.at("variable"),maxGameValues));
                     page.variableMin=signedNumber(p.at("minimum"));
+                    if(p.contains("selfSwitch"))page.selfSwitch=static_cast<int>(integer(p.at("selfSwitch"),4));
                     const auto& commands=p.at("commands");
                     if(!commands.is_array() || commands.size()>maxEventCommands)throw std::invalid_argument("Invalid event commands");
                     for(const auto& c:commands){
                         EventCommand command;
-                        command.kind=static_cast<CommandKind>(integer(c.at("kind"),4));
+                        command.kind=static_cast<CommandKind>(integer(c.at("kind"),12));
                         command.text=c.at("text").get<std::string>();
                         command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
                         if(c.contains("target")){

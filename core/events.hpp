@@ -1,16 +1,17 @@
 #pragma once
 #include "player.hpp"
 #include <array>
+#include <map>
 #include <string>
 #include <vector>
 #include <optional>
 namespace il {
 using EventId=std::uint32_t;
-enum class EventTrigger { Action, Touch };
+enum class EventTrigger { Action, Touch, Autorun };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -22,10 +23,13 @@ struct EventPage {
     bool solid=true;
     int switchId=0,variableId=0,variableMin=0; // zero disables condition
     std::vector<EventCommand> commands{};
+    int selfSwitch=0; // 1-4 = A-D; zero disables condition
 };
 struct GameState {
     std::array<bool,maxGameValues+1> switches{};
     std::array<int,maxGameValues+1> variables{};
+    std::map<EventId,std::array<bool,4>> selfSwitches;
+    bool selfSwitch(EventId event,int index) const noexcept;
 };
 struct MapEvent {
     EventId id;
@@ -40,6 +44,7 @@ struct MapEvent {
 };
 constexpr std::size_t maxEvents=4096;
 void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps);
+std::vector<std::string> choiceOptions(const std::string& text);
 EventPage legacyPage(const MapEvent& event);
 const EventPage* activePage(const MapEvent& event,const GameState& state) noexcept;
 bool eventVisible(const MapEvent& event,const GameState& state) noexcept;
@@ -54,7 +59,11 @@ struct EventSequence {
     GameState state;
     std::string message;
     std::optional<PlayerStart> transfer;
-    bool active() const noexcept {return !message.empty() || transfer.has_value() || cursor_<commands_.size();}
+    std::vector<std::string> choices;
+    int waitMs=0;
+    bool choose(std::size_t index);
+    void tick(int elapsedMs);
+    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || cursor_<commands_.size();}
     void begin(const MapEvent& event);
     void advance();
     void dismissMessage() {message.clear();advance();}
@@ -62,5 +71,8 @@ struct EventSequence {
 private:
     std::vector<EventCommand> commands_;
     std::size_t cursor_=0;
+    EventId event_=0;
+    int choiceVariable_=0;
+    void skipBranch(bool allowElse);
 };
 }

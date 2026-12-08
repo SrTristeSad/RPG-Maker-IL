@@ -25,22 +25,34 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::Switch:return QStringLiteral("Switch %1 = %2").arg(c.index).arg(c.value?"ON":"OFF");
         case il::CommandKind::SetVariable:return QStringLiteral("Variable %1 = %2").arg(c.index).arg(c.value);
         case il::CommandKind::AddVariable:return QStringLiteral("Variable %1 += %2").arg(c.index).arg(c.value);
+        case il::CommandKind::SelfSwitch:return QStringLiteral("Self Switch %1 = %2").arg(c.index).arg(c.value?"ON":"OFF");
+        case il::CommandKind::IfSwitch:return QStringLiteral("IF Switch %1 = %2").arg(c.index).arg(c.value?"ON":"OFF");
+        case il::CommandKind::IfVariable:return QStringLiteral("IF Variable %1 >= %2").arg(c.index).arg(c.value);
+        case il::CommandKind::IfVariableEqual:return QStringLiteral("IF Variable %1 = %2").arg(c.index).arg(c.value);
+        case il::CommandKind::Else:return "ELSE";
+        case il::CommandKind::End:return "END";
+        case il::CommandKind::Wait:return QStringLiteral("Wait %1 ms").arg(c.value);
+        case il::CommandKind::Choice:return QStringLiteral("Show Choices -> Variable %1").arg(c.index);
     }
     return {};
 }
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable ="});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
     auto* tx=new QSpinBox;auto* ty=new QSpinBox;auto* index=new QSpinBox;auto* value=new QSpinBox;
     index->setRange(1,il::maxGameValues);index->setValue(c.index);
     auto update=[&]{
-        const int k=kind->currentIndex();text->setEnabled(k==0);target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
-        index->setEnabled(k>=2);value->setEnabled(k>=2);
-        value->setRange(k==2?0:-il::maxGameNumber,k==2?1:il::maxGameNumber);
+        const int k=kind->currentIndex();text->setEnabled(k==0 || k==11);
+        text->setPlaceholderText(k==11?"2-4 options, one per line":"Message");target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
+        index->setEnabled((k>=2 && k<=7)||k==11||k==12);
+        value->setEnabled((k>=2 && k<=7)||k==10||k==12);
+        index->setRange(1,k==5?4:il::maxGameValues);
+        const bool boolean=k==2||k==5||k==6;
+        value->setRange(boolean?0:k==10?1:-il::maxGameNumber,boolean?1:k==10?60000:il::maxGameNumber);
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);
@@ -48,7 +60,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(kind,&QComboBox::currentIndexChanged,&dialog,[&](int){update();});
     QObject::connect(target,&QComboBox::currentIndexChanged,&dialog,[&](int){update();});
     if(c.target)target->setCurrentIndex(target->findData(static_cast<quint32>(c.target->map)));
-    update();value->setValue(c.value);
+    update();index->setValue(c.index);value->setValue(c.value);
     if(c.target){tx->setValue(c.target->cell.x);ty->setValue(c.target->cell.y);}
     form->addRow("Command",kind);form->addRow("Text",text);form->addRow("Map",target);form->addRow("X",tx);form->addRow("Y",ty);
     form->addRow("Switch / variable ID",index);form->addRow("Value (0=OFF, 1=ON)",value);
@@ -57,7 +69,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
     c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());c.index=index->value();c.value=value->value();
-    if(c.kind==il::CommandKind::Text)c.text=text->toPlainText().toUtf8().toStdString();
+    if(c.kind==il::CommandKind::Text || c.kind==il::CommandKind::Choice)c.text=text->toPlainText().toUtf8().toStdString();
     if(c.kind==il::CommandKind::Transfer)c.target=il::PlayerStart{target->currentData().toUInt(),{tx->value(),ty->value()}};
     return true;
 }
@@ -65,13 +77,14 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     auto staged=page;
     QDialog dialog(parent);dialog.setWindowTitle("Event Page");dialog.resize(640,500);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* trigger=new QComboBox;trigger->addItems({"Action Button","Player Touch"});trigger->setCurrentIndex(static_cast<int>(page.trigger));
+    auto* trigger=new QComboBox;trigger->addItems({"Action Button","Player Touch","Autorun"});trigger->setCurrentIndex(static_cast<int>(page.trigger));
     auto* solid=new QCheckBox("Block movement");solid->setChecked(page.solid);
+    auto* local=new QComboBox;local->addItems({"None","A","B","C","D"});local->setCurrentIndex(page.selfSwitch);
     auto* sw=new QSpinBox;auto* var=new QSpinBox;auto* minimum=new QSpinBox;
     sw->setRange(0,il::maxGameValues);var->setRange(0,il::maxGameValues);minimum->setRange(-il::maxGameNumber,il::maxGameNumber);
     sw->setValue(page.switchId);var->setValue(page.variableId);minimum->setValue(page.variableMin);
     form->addRow("Trigger",trigger);form->addRow("Collision",solid);form->addRow("Switch ON (0=none)",sw);
-    form->addRow("Variable ID (0=none)",var);form->addRow("Variable >= ",minimum);
+    form->addRow("Self Switch ON",local);form->addRow("Variable ID (0=none)",var);form->addRow("Variable >= ",minimum);
     auto* list=new QListWidget;layout->addWidget(list,1);
     auto* row=new QHBoxLayout;layout->addLayout(row);
     auto* add=new QPushButton("Add");auto* edit=new QPushButton("Edit");auto* remove=new QPushButton("Delete");
@@ -91,7 +104,7 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;
     staged.trigger=static_cast<il::EventTrigger>(trigger->currentIndex());staged.solid=solid->isChecked();
-    staged.switchId=sw->value();staged.variableId=var->value();staged.variableMin=minimum->value();
+    staged.selfSwitch=local->currentIndex();staged.switchId=sw->value();staged.variableId=var->value();staged.variableMin=minimum->value();
     page=std::move(staged);return true;
 }
 bool configure(QWidget* parent,il::MapEvent& event,const std::vector<il::MapInfo>& maps){
