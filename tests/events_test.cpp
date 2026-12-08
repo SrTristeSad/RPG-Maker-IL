@@ -110,5 +110,13 @@ int main(){
     battleSeq.begin(encounter);CHECK(battleSeq.active() && battleSeq.battleRequest && battleSeq.battleRequest->troopId==1);
     battleSeq.tick(1000);CHECK(battleSeq.message.empty());CHECK(battleSeq.finishBattle(1) && battleSeq.message=="Won");
     battleSeq.dismissMessage();CHECK(!battleSeq.active());battleSeq.begin(encounter);CHECK(battleSeq.finishBattle(2) && battleSeq.message=="Lost");
+    MapEvent merchant{81,1,{0,0},"Merchant"};EventPage shopPage;
+    EventCommand shop;shop.kind=CommandKind::Shop;shop.goods={{DropKind::Item,1,-1}};shop.value=1;
+    shopPage.commands={shop,{CommandKind::Text,"Thanks"}};merchant.pages={shopPage};
+    validateEvents({merchant},maps);EventSequence trade;trade.begin(merchant);
+    CHECK(trade.active() && trade.shopRequest && trade.shopRequest->purchaseOnly);
+    trade.tick(1000);CHECK(trade.message.empty());CHECK(trade.finishShop() && trade.message=="Thanks");
+    merchant.pages[0].trigger=EventTrigger::Parallel;rejected=false;
+    try{validateEvents({merchant},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }

@@ -34,6 +34,7 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::IfVariable:return QStringLiteral("IF Variable %1 >= %2").arg(c.index).arg(c.value);
         case il::CommandKind::IfVariableEqual:return QStringLiteral("IF Variable %1 = %2").arg(c.index).arg(c.value);
         case il::CommandKind::CallCommon:return QStringLiteral("Call Common Event %1").arg(c.index);
+        case il::CommandKind::Shop:return QStringLiteral("Shop Processing (%1 goods)").arg(static_cast<int>(c.goods.size()));
         case il::CommandKind::ChangeGold:return QStringLiteral("Change Gold: %1").arg(c.value);
         case il::CommandKind::ChangeItem:return QStringLiteral("Change Item %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::ChangeExp:return QStringLiteral("Change EXP: %1").arg(c.value);
@@ -46,25 +47,53 @@ QString commandLabel(const il::EventCommand& c){
     }
     return {};
 }
+bool editShopGoods(QWidget* parent,std::vector<il::ShopGood>& goods){
+    auto staged=goods;QDialog dialog(parent);dialog.setWindowTitle("Shop Goods");dialog.resize(530,380);
+    auto* layout=new QVBoxLayout(&dialog);auto* list=new QListWidget;layout->addWidget(list,1);
+    auto rebuild=[&](int selected){list->clear();const char* labels[]={"Item","Weapon","Armor"};
+        for(const auto& g:staged)list->addItem(QStringLiteral("%1 %2 — %3").arg(QString::fromLatin1(labels[static_cast<int>(g.kind)])).arg(g.id).arg(g.price<0?QStringLiteral("Database price"):QString::number(g.price)));
+        if(selected>=0 && selected<list->count())list->setCurrentRow(selected);};
+    auto configure=[&](il::ShopGood& g){
+        QDialog sub(&dialog);sub.setWindowTitle("Merchandise");auto* box=new QVBoxLayout(&sub);auto* form=new QFormLayout;box->addLayout(form);
+        auto* kind=new QComboBox;kind->addItems({"Item","Weapon","Armor"});kind->setCurrentIndex(static_cast<int>(g.kind));
+        auto* id=new QSpinBox;id->setRange(1,il::maxRecordId);id->setValue(g.id?g.id:1);
+        auto* price=new QSpinBox;price->setRange(-1,il::maxItemPrice);price->setSpecialValueText("Database price");price->setValue(g.price);
+        form->addRow("Type",kind);form->addRow("Database ID",id);form->addRow("Price",price);
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);box->addWidget(buttons);
+        QObject::connect(buttons,&QDialogButtonBox::accepted,&sub,&QDialog::accept);QObject::connect(buttons,&QDialogButtonBox::rejected,&sub,&QDialog::reject);
+        if(sub.exec()!=QDialog::Accepted)return false;g={static_cast<il::DropKind>(kind->currentIndex()),static_cast<il::RecordId>(id->value()),price->value()};return true;
+    };
+    auto* row=new QHBoxLayout;layout->addLayout(row);auto* add=new QPushButton("Add");auto* edit=new QPushButton("Edit");auto* remove=new QPushButton("Remove");
+    for(auto* b:{add,edit,remove})row->addWidget(b);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{if(staged.size()>=il::maxShopGoods)return;il::ShopGood g;if(configure(g)){staged.push_back(g);rebuild(static_cast<int>(staged.size()-1));}});
+    QObject::connect(edit,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0 && configure(staged[i]))rebuild(i);});
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0){staged.erase(staged.begin()+i);rebuild(i);}});
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{if(staged.empty()){QMessageBox::warning(&dialog,"Shop","Add at least one good.");return;}dialog.accept();});
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;goods=std::move(staged);return true;
+}
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
     auto* tx=new QSpinBox;auto* ty=new QSpinBox;auto* index=new QSpinBox;auto* value=new QSpinBox;
+    auto goods=c.goods;auto* goodsButton=new QPushButton("Edit Goods...");
+    QObject::connect(goodsButton,&QPushButton::clicked,&dialog,[&]{editShopGoods(&dialog,goods);});
     index->setRange(1,il::maxGameValues);index->setValue(c.index);
     auto update=[&]{
-        const int k=kind->currentIndex();text->setEnabled(k==0 || k==11 || k==14);
+        const int k=kind->currentIndex();goodsButton->setEnabled(k==19);text->setEnabled(k==0 || k==11 || k==14);
         text->setPlaceholderText(k==14?"game.set_variable(1, 42)":k==11?"2-4 options, one per line":"Message");target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
         index->setEnabled((k>=2 && k<=7)||k==11||k==12||k==13||k==15||k==17);
         value->setEnabled((k>=2 && k<=7)||k==10||k==12||k>=15);
         index->setRange(1,k==5?4:il::maxGameValues);
-        const bool boolean=k==2||k==5||k==6;
+        const bool boolean=k==2||k==5||k==6||k==19;
         value->setRange(boolean||k==18?0:(k==10||k==15)?1:k==17?-99:-il::maxGameNumber,boolean?1:k==10?60000:k==15?il::maxGameValues:k==17?99:il::maxGameNumber);
         index->setToolTip(k==15?"Troop ID from Database":"Switch, variable or common event ID");
-        value->setToolTip(k==15?"Result variable ID: 1 victory, 2 defeat, 0 error":"Command value");
+        value->setToolTip(k==19?"0 = buy/sell, 1 = purchase only":k==15?"Result variable ID: 1 victory, 2 defeat, 0 error":"Command value");
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);
@@ -75,13 +104,14 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     update();index->setValue(c.index);value->setValue(c.value);
     if(c.target){tx->setValue(c.target->cell.x);ty->setValue(c.target->cell.y);}
     form->addRow("Command",kind);form->addRow("Text",text);form->addRow("Map",target);form->addRow("X",tx);form->addRow("Y",ty);
-    form->addRow("ID (troop for battle)",index);form->addRow("Value / result variable",value);
+    form->addRow("ID (troop for battle)",index);form->addRow("Value / result variable",value);form->addRow("Shop merchandise",goodsButton);
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
     c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());c.index=index->value();c.value=value->value();
     if(c.kind==il::CommandKind::Text || c.kind==il::CommandKind::Choice || c.kind==il::CommandKind::Script)c.text=text->toPlainText().toUtf8().toStdString();
+    if(c.kind==il::CommandKind::Shop)c.goods=std::move(goods);
     if(c.kind==il::CommandKind::Transfer)c.target=il::PlayerStart{target->currentData().toUInt(),{tx->value(),ty->value()}};
     return true;
 }

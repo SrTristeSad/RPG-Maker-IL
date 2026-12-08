@@ -64,3 +64,5 @@ Database adds optional `enemies`, `troops`, `states` arrays. Enemy fields: id,na
 Optional database `system` has startingGold, encountersEnabled, showEnemyHP and 11 terms (Level, HP, MP, TP, Attack, Guard, Skill, Item, Gold, Round, None). Optional `types` holds elements, weapons and armors arrays of `{id,name}`. Skill elementId and equipment typeId are optional, default 0 for none. References validated. Old projects retain previous runtime defaults.
 
 Optional `database.animations` array records `{id,name,png,columns,rows,frames,fps}` with hex PNG. Dimensions must divide by grid; frames 1–columns*rows; FPS 1–60; combined PNG max 4 MiB. Skills optionally reference `animationId` (0 none). All IDs validated.
+
+Command kind 19 is Shop Processing, `value` 0 buy/sell or 1 buy-only, `goods` array of `[kind,id,price]` triples (0 item/1 weapon/2 armor; -1 database price; 0 free; positive custom price). 1–64 unique goods with validated references. Forbidden in parallel events including indirect common calls.

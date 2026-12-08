@@ -1,5 +1,6 @@
 #pragma once
 #include "player.hpp"
+#include "shop.hpp"
 #include <array>
 #include <functional>
 #include <map>
@@ -12,12 +13,13 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
     std::optional<PlayerStart> target{};
     int index=1,value=0;
+    std::vector<ShopGood> goods{};
 };
 struct CommonEvent {
     int id;
@@ -76,6 +78,7 @@ constexpr std::size_t maxScriptBytes=8192;
 // Returns an empty string on success or a diagnostic on failure.
 using ScriptRunner=std::string(*)(std::string_view,GameState&,EventId);
 struct BattleRequest {int troopId,resultVariable;};
+struct ShopRequest {std::vector<ShopGood> goods;bool purchaseOnly=false;};
 struct EventSequence {
     explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}
     GameState state;
@@ -86,9 +89,11 @@ struct EventSequence {
     int waitMs=0;
     std::optional<BattleRequest> battleRequest;
     bool finishBattle(int result);
+    std::optional<ShopRequest> shopRequest;
+    bool finishShop();
     bool choose(std::size_t index);
     void tick(int elapsedMs);
-    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || cursor_<commands_.size();}
+    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || shopRequest.has_value() || cursor_<commands_.size();}
     void begin(const MapEvent& event);
     void advance();
     void dismissMessage() {message.clear();advance();}

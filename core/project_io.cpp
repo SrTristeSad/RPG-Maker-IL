@@ -186,6 +186,7 @@ std::string encodeProject(const ProjectDocument& d) {
                 for(const auto& command:page.commands){
                     Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
+                    if(!command.goods.empty()){Json goods=Json::array();for(const auto& g:command.goods)goods.push_back(Json::array({static_cast<int>(g.kind),g.id,g.price}));item["goods"]=std::move(goods);}
                     commands.push_back(std::move(item));
                 }
                 pages.push_back(Json{{"trigger",static_cast<int>(page.trigger)},{"solid",page.solid},{"switch",page.switchId},
@@ -203,6 +204,7 @@ std::string encodeProject(const ProjectDocument& d) {
         for(const auto& command:e.commands){
             Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
             if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
+                    if(!command.goods.empty()){Json goods=Json::array();for(const auto& g:command.goods)goods.push_back(Json::array({static_cast<int>(g.kind),g.id,g.price}));item["goods"]=std::move(goods);}
             commands.push_back(std::move(item));
         }
         common.push_back(Json{{"id",e.id},{"name",e.name},{"commands",std::move(commands)}});
@@ -349,7 +351,7 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),18));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),19));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
             if(c.contains("target")){
@@ -357,6 +359,13 @@ ProjectDocument decodeProject(std::string_view text) {
                 if(!tr.is_array()||tr.size()!=3)throw std::invalid_argument("Invalid command target");
                 command.target=PlayerStart{static_cast<MapId>(integer(tr.at(0),maxMapId)),
                     {static_cast<int>(integer(tr.at(1),MapGrid::maxDimension-1)),static_cast<int>(integer(tr.at(2),MapGrid::maxDimension-1))}};
+            }
+            if(c.contains("goods")){
+                const auto& goods=c.at("goods");if(!goods.is_array()||goods.size()>maxShopGoods)throw std::invalid_argument("Invalid shop goods");
+                for(const auto& g:goods){
+                    if(!g.is_array()||g.size()!=3)throw std::invalid_argument("Invalid shop record");
+                    command.goods.push_back({static_cast<DropKind>(integer(g.at(0),2)),static_cast<RecordId>(integer(g.at(1),maxRecordId)),signedNumber(g.at(2))});
+                }
             }
             result.push_back(std::move(command));
         }
@@ -564,6 +573,7 @@ void validateRpgReferences(const ProjectDocument& document){
         for(const auto& c:commands){
             if(c.kind==CommandKind::Battle && !findTroop(document.database,static_cast<RecordId>(c.index)))
                 throw std::invalid_argument("Battle Processing references a missing troop");
+            if(c.kind==CommandKind::Shop)validateShopGoods(document.database,c.goods);
             if(c.kind==CommandKind::ChangeItem && !findItem(document.database,static_cast<RecordId>(c.index)))
                 throw std::invalid_argument("Change Item references a missing item");
         }

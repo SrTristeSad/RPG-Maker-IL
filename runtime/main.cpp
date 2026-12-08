@@ -206,6 +206,26 @@ struct BattleAnimation {
             {p.x-rect.width/2.f,p.y-rect.height/2.f,static_cast<float>(rect.width),static_cast<float>(rect.height)});
     }
 };
+struct ShopMenu {bool selling=false;std::size_t selection=0;int quantity=1;std::string notice;};
+std::vector<il::ShopGood> shopEntries(const il::ShopRequest& request,const ShopMenu& menu,const il::Party& party,const il::Database& db){
+    if(!menu.selling)return request.goods;
+    std::vector<il::ShopGood> entries;for(const auto& [key,count]:party.inventory)if(il::maxSell(db,party,key.first,key.second)>0)entries.push_back({key.first,key.second,-1});return entries;
+}
+void renderShop(SDL_Renderer* r,const il::ShopRequest& request,const ShopMenu& menu,const il::Party& party,const il::Database& db){
+    require(SDL_SetRenderDrawColor(r,25,34,50,255));require(SDL_RenderClear(r));
+    auto line=[&](float x,float y,std::string s){if(s.size()>94)s.resize(94);require(SDL_SetRenderDrawColor(r,245,245,245,255));require(SDL_RenderDebugText(r,x,y,s.c_str()));};
+    line(24,20,"Shop / "+std::string(menu.selling?"Sell":"Buy")+" | "+il::term(db,il::Term::Gold)+": "+std::to_string(party.gold));
+    line(24,45,request.purchaseOnly?"Purchase only":"B: Buy | S: Sell");
+    const auto entries=shopEntries(request,menu,party,db);
+    const auto selected=entries.empty()?0:std::min(menu.selection,entries.size()-1);const auto first=selected>=15?selected-14:0;
+    for(std::size_t i=first;i<entries.size()&&i<first+15;++i){const auto& g=entries[i];const auto price=menu.selling?il::merchandisePrice(db,g.kind,g.id).value_or(0)/2:il::purchasePrice(db,g).value_or(0);
+        line(24,82+(i-first)*23,std::string(i==selected?"> ":"  ")+il::merchandiseName(db,g.kind,g.id)+" | "+std::to_string(price)+" | Owned "+std::to_string(party.count(g.kind,g.id)));}
+    if(entries.empty())line(24,82,"(No merchandise)");
+    if(!entries.empty()){const auto& g=entries[selected];const int maximum=menu.selling?il::maxSell(db,party,g.kind,g.id):il::maxBuy(db,party,g);
+        const int price=menu.selling?il::merchandisePrice(db,g.kind,g.id).value_or(0)/2:il::purchasePrice(db,g).value_or(0);
+        line(24,462,"Quantity: "+std::to_string(menu.quantity)+" / "+std::to_string(maximum)+" | Total: "+std::to_string(static_cast<long long>(menu.quantity)*price));}
+    line(24,510,menu.notice);line(24,viewH-32,"Up/Down: select | Left/Right: quantity | Enter: trade | Esc: close");require(SDL_RenderPresent(r));
+}
 enum class FieldMode { Status, Item, Skill, Equip, Formation, Save, Load };
 struct FieldMenu {
     bool open=false;
@@ -473,12 +493,12 @@ int main(int argc,char** argv){
             if(!battle->act(il::BattleAction::Attack,0) || battle->result()!=il::BattleResult::Victory || party.gold!=5)return 12;
             battle.reset();
         }
-        FieldMenu field;
+        FieldMenu field;ShopMenu shop;bool shopOpen=false;
         const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
         bool running=true;
         auto last=SDL_GetTicks();
         do{
-            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;int menuMode=-1,menuMove=0,fieldMode=-1,fieldMove=0;bool toggleField=false,escape=false;
+            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;int menuMode=-1,menuMove=0,fieldMode=-1,fieldMove=0;bool toggleField=false,escape=false,shopBuy=false,shopSell=false;
             while(SDL_PollEvent(&event)){
                 if(event.type==SDL_EVENT_QUIT)running=false;
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key==SDLK_ESCAPE)escape=true;
@@ -486,7 +506,7 @@ int main(int argc,char** argv){
                     switch(event.key.key){
                         case SDLK_1:choice=0;break;case SDLK_2:choice=1;break;
                         case SDLK_3:choice=2;break;case SDLK_4:choice=3;break;case SDLK_5:choice=4;break;case SDLK_6:choice=5;break;
-                        case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=true;break;case SDLK_G:guard=true;break;case SDLK_A:menuMode=0;break;case SDLK_S:menuMode=1;break;case SDLK_I:menuMode=2;break;
+                        case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=true;break;case SDLK_G:guard=true;break;case SDLK_A:menuMode=0;break;case SDLK_S:menuMode=1;shopSell=true;break;case SDLK_B:shopBuy=true;break;case SDLK_I:menuMode=2;break;
                         case SDLK_UP:menuMove=-1;break;case SDLK_DOWN:menuMove=1;break;
                         case SDLK_LEFT:fieldMove=-1;break;case SDLK_RIGHT:fieldMove=1;break;
                         case SDLK_TAB:toggleField=true;break;
@@ -498,8 +518,28 @@ int main(int argc,char** argv){
             }
             const auto now=SDL_GetTicks();
             const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
-            if(escape && !field.open)running=false;
+            if(escape && !field.open && !sequence.shopRequest)running=false;
             if(!running)break;
+            if(!battle && sequence.shopRequest){
+                if(!shopOpen){shop=ShopMenu{};shopOpen=true;}
+                if(escape){shopOpen=false;sequence.finishShop();last=now;continue;}
+                const auto& request=*sequence.shopRequest;
+                if(shopBuy || (shopSell && !request.purchaseOnly)){shop.selling=shopSell&&!shopBuy;shop.selection=0;shop.quantity=1;shop.notice.clear();}
+                auto entries=shopEntries(request,shop,party,document.database);
+                if(!entries.empty()){
+                    const auto next=static_cast<std::size_t>(std::clamp(static_cast<int>(shop.selection)+menuMove,0,static_cast<int>(entries.size()-1)));
+                    if(next!=shop.selection){shop.selection=next;shop.quantity=1;shop.notice.clear();}
+                    const auto& good=entries[shop.selection];
+                    const auto maximum=shop.selling?il::maxSell(document.database,party,good.kind,good.id):il::maxBuy(document.database,party,good);
+                    shop.quantity=std::clamp(shop.quantity+fieldMove,1,std::max(1,maximum));
+                    if(action){
+                        const bool ok=shop.selling?il::sellGoods(document.database,party,good.kind,good.id,shop.quantity):il::buyGoods(document.database,party,good,shop.quantity);
+                        shop.notice=ok?"Transaction completed.":"Transaction unavailable.";shop.quantity=1;
+                    }
+                }else{shop.selection=0;shop.quantity=1;}
+                renderShop(renderer.get(),request,shop,party,document.database);last=now;if(!smoke)SDL_Delay(16);continue;
+            }
+            shopOpen=false;
             if(field.open && (escape || toggleField)){field.open=false;field.confirm=false;last=now;continue;}
             if(toggleField && !battle && !sequence.active() && !pendingEncounter && player && !player->moving()){field.open=true;field.notice.clear();}
             if(field.open){

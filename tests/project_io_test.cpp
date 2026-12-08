@@ -89,10 +89,13 @@ int main() {
     doc.database.system.startingGold=75;doc.database.system.encountersEnabled=false;doc.database.system.showEnemyHP=false;
     doc.database.system.terms[static_cast<std::size_t>(il::Term::Gold)]="Coins";
     doc.database.animations.push_back({1,"Spark",header,2,1,2,10});doc.database.skills[0].animationId=1;
+    il::EventCommand shop;shop.kind=il::CommandKind::Shop;shop.goods={{il::DropKind::Item,1,15},{il::DropKind::Weapon,1,-1}};shop.value=1;
+    doc.commonEvents[0].commands.push_back(shop);
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.commonEvents[0].commands.back().kind==il::CommandKind::Shop && decoded.commonEvents[0].commands.back().goods.size()==2 && decoded.commonEvents[0].commands.back().goods[1].price==-1);
     CHECK(decoded.database.animations.size()==1 && decoded.database.animations[0].png==header && decoded.database.skills[0].animationId==1);
     CHECK(decoded.database.system.startingGold==75 && !decoded.database.system.encountersEnabled && !decoded.database.system.showEnemyHP);
     CHECK(il::term(decoded.database,il::Term::Gold)=="Coins" && decoded.database.elements[0].name=="Fire");
@@ -110,7 +113,7 @@ int main() {
     CHECK(decoded.database.actors.size()==1 && decoded.database.actors[0].classId==1 && decoded.database.actors[0].initialLevel==2);
     CHECK(decoded.database.classes.size()==1 && decoded.database.classes[0].growth[0]==20);
     CHECK(decoded.database.items.size()==1 && decoded.database.items[0].recoverHP==100 && decoded.database.items[0].price==50);
-    CHECK(decoded.commonEvents[0].commands.back().kind==il::CommandKind::Script && decoded.commonEvents[0].commands.back().text=="game.set_switch(1,true)");
+    CHECK(decoded.commonEvents[0].commands[1].kind==il::CommandKind::Script && decoded.commonEvents[0].commands[1].text=="game.set_switch(1,true)");
     CHECK(decoded.commonEvents.size()==1 && decoded.commonEvents[0].name=="Shared" && decoded.commonEvents[0].commands[0].value==2);
     CHECK(decoded.events[0].pages[0].movement==il::NpcMovement::Approach && decoded.events[0].pages[0].route=="RDLU" && decoded.events[0].pages[0].routeInterval==400 && !decoded.events[0].pages[0].repeatRoute && decoded.events[0].pages[0].skipBlocked);
     CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands.back().kind==il::CommandKind::CallCommon && decoded.events[0].pages[0].commands[2].value==-5);
