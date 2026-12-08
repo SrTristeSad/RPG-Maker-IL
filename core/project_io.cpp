@@ -219,8 +219,20 @@ std::string encodeProject(const ProjectDocument& d) {
         {"mpCost",s.mpCost},{"tpCost",s.tpCost},{"power",s.power},{"scope",static_cast<int>(s.scope)},{"effect",static_cast<int>(s.effect)}});
     for(const auto& w:d.database.weapons)weapons.push_back(Json{{"id",w.id},{"name",w.name},{"description",w.description},{"icon",w.icon},{"price",w.price},{"bonus",w.bonus}});
     for(const auto& a:d.database.armors)armors.push_back(Json{{"id",a.id},{"name",a.name},{"description",a.description},{"icon",a.icon},{"price",a.price},{"bonus",a.bonus},{"slot",static_cast<int>(a.slot)}});
+    Json enemies=Json::array(),troops=Json::array(),states=Json::array();
+    for(const auto& e:d.database.enemies){
+        Json drops=Json::array();for(const auto& drop:e.drops)drops.push_back(Json::array({static_cast<int>(drop.kind),drop.id,drop.denominator}));
+        enemies.push_back(Json{{"id",e.id},{"name",e.name},{"parameters",e.parameters},{"exp",e.exp},{"gold",e.gold},{"skills",e.skills},{"drops",std::move(drops)}});
+    }
+    for(const auto& troop:d.database.troops){
+        Json members=Json::array();for(const auto& m:troop.members)members.push_back(Json::array({m.enemyId,m.x,m.y,m.hidden}));
+        troops.push_back(Json{{"id",troop.id},{"name",troop.name},{"members",std::move(members)}});
+    }
+    for(const auto& s:d.database.states)states.push_back(Json{{"id",s.id},{"name",s.name},{"icon",s.icon},{"priority",s.priority},
+        {"restriction",static_cast<int>(s.restriction)},{"minTurns",s.minTurns},{"maxTurns",s.maxTurns},{"removeAtBattleEnd",s.removeAtBattleEnd},{"rates",s.rates}});
     root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)},
-        {"skills",std::move(skills)},{"weapons",std::move(weapons)},{"armors",std::move(armors)}};
+        {"skills",std::move(skills)},{"weapons",std::move(weapons)},{"armors",std::move(armors)},
+        {"enemies",std::move(enemies)},{"troops",std::move(troops)},{"states",std::move(states)}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -427,6 +439,33 @@ ProjectDocument decodeProject(std::string_view text) {
         if(db.contains("armors"))for(const auto& row:readList("armors"))result.database.armors.push_back({
             id(row,"id"),row.at("name").get<std::string>(),row.at("description").get<std::string>(),number(row,"icon",65535),number(row,"price",maxItemPrice),bonus(row),
             static_cast<ArmorSlot>(number(row,"slot",3))});
+        if(db.contains("enemies"))for(const auto& row:readList("enemies")){
+            EnemyRecord e{id(row,"id"),row.at("name").get<std::string>(),params(row,"parameters"),number(row,"exp",maxReward),number(row,"gold",maxReward)};
+            const auto& skills=row.at("skills");const auto& drops=row.at("drops");
+            if(!skills.is_array()||skills.size()>maxEnemySkills||!drops.is_array()||drops.size()>maxEnemyDrops)
+                throw std::invalid_argument("Invalid enemy lists");
+            for(const auto& skill:skills)e.skills.push_back(static_cast<RecordId>(integer(skill,maxRecordId)));
+            for(const auto& drop:drops){
+                if(!drop.is_array()||drop.size()!=3)throw std::invalid_argument("Invalid enemy drop");
+                e.drops.push_back({static_cast<DropKind>(integer(drop.at(0),2)),static_cast<RecordId>(integer(drop.at(1),maxRecordId)),static_cast<int>(integer(drop.at(2),1000))});
+            }
+            result.database.enemies.push_back(std::move(e));
+        }
+        if(db.contains("troops"))for(const auto& row:readList("troops")){
+            TroopRecord troop{id(row,"id"),row.at("name").get<std::string>()};
+            const auto& members=row.at("members");
+            if(!members.is_array()||members.size()>maxTroopMembers)throw std::invalid_argument("Invalid troop members");
+            for(const auto& member:members){
+                if(!member.is_array()||member.size()!=4)throw std::invalid_argument("Invalid troop member");
+                troop.members.push_back({static_cast<RecordId>(integer(member.at(0),maxRecordId)),static_cast<int>(integer(member.at(1),815)),
+                    static_cast<int>(integer(member.at(2),623)),member.at(3).get<bool>()});
+            }
+            result.database.troops.push_back(std::move(troop));
+        }
+        if(db.contains("states"))for(const auto& row:readList("states"))result.database.states.push_back({
+            id(row,"id"),row.at("name").get<std::string>(),number(row,"icon",65535),number(row,"priority",100),
+            static_cast<StateRestriction>(number(row,"restriction",1)),number(row,"minTurns",999),number(row,"maxTurns",999),
+            row.at("removeAtBattleEnd").get<bool>(),params(row,"rates")});
     }
     validateDocument(result);
     return result;

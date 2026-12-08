@@ -137,6 +137,110 @@ bool editEquipment(QWidget* parent,Equipment& item,const il::Database&){
     if constexpr(armor)item.slot=static_cast<il::ArmorSlot>(slot->currentIndex());
     return true;
 }
+const char* parameterLabels[]={"Max HP","Max MP","Attack","Defense","M. Attack","M. Defense","Agility","Luck"};
+std::array<QSpinBox*,8> parameterFields(QFormLayout* form,const il::Parameters& values,int maximum,bool positiveHP){
+    std::array<QSpinBox*,8> fields{};
+    for(int i=0;i<8;++i){fields[i]=number(i==0 && positiveHP?1:0,maximum,values[i]);form->addRow(parameterLabels[i],fields[i]);}
+    return fields;
+}
+bool editEnemy(QWidget* parent,il::EnemyRecord& enemy,const il::Database& db){
+    QDialog dialog(parent);dialog.setWindowTitle("Enemy");dialog.resize(680,600);
+    auto* layout=new QVBoxLayout(&dialog);auto* tabs=new QTabWidget;layout->addWidget(tabs);
+    auto* basic=new QWidget;auto* form=new QFormLayout(basic);
+    auto* name=new QLineEdit(str(enemy.name));name->setMaxLength(128);
+    form->addRow("Name",name);auto fields=parameterFields(form,enemy.parameters,il::maxParameter,true);
+    auto* exp=number(0,il::maxReward,enemy.exp);auto* gold=number(0,il::maxReward,enemy.gold);
+    form->addRow("EXP",exp);form->addRow("Gold",gold);tabs->addTab(basic,"General");
+    auto* actions=new QWidget;auto* actionLayout=new QVBoxLayout(actions);
+    actionLayout->addWidget(new QLabel("Available skills (basic attack remains available)"));
+    auto* skills=new QListWidget;actionLayout->addWidget(skills);
+    for(const auto& s:db.skills){
+        auto* item=new QListWidgetItem(QStringLiteral("%1: %2").arg(s.id).arg(str(s.name)),skills);
+        item->setData(Qt::UserRole,static_cast<quint32>(s.id));
+        item->setCheckState(std::find(enemy.skills.begin(),enemy.skills.end(),s.id)!=enemy.skills.end()?Qt::Checked:Qt::Unchecked);
+    }
+    tabs->addTab(actions,"Skills");
+    auto* rewards=new QWidget;auto* rewardForm=new QGridLayout(rewards);
+    rewardForm->addWidget(new QLabel("Type"),0,0);rewardForm->addWidget(new QLabel("Drop"),0,1);rewardForm->addWidget(new QLabel("Chance 1/N"),0,2);
+    std::array<QComboBox*,3> kind{},record{};std::array<QSpinBox*,3> chance{};
+    for(int i=0;i<3;++i){
+        kind[i]=new QComboBox;kind[i]->addItems({"None","Item","Weapon","Armor"});
+        record[i]=new QComboBox;chance[i]=number(1,1000,1);
+        auto update=[&,i]{
+            const int k=kind[i]->currentIndex();record[i]->clear();
+            auto populate=[&](const auto& list){for(const auto& row:list)record[i]->addItem(str(row.name),static_cast<quint32>(row.id));};
+            if(k==1)populate(db.items);else if(k==2)populate(db.weapons);else if(k==3)populate(db.armors);
+            record[i]->setEnabled(k!=0);chance[i]->setEnabled(k!=0);
+        };
+        QObject::connect(kind[i],&QComboBox::currentIndexChanged,&dialog,[update](int){update();});
+        if(static_cast<std::size_t>(i)<enemy.drops.size()){
+            const auto& drop=enemy.drops[i];kind[i]->setCurrentIndex(static_cast<int>(drop.kind)+1);update();
+            record[i]->setCurrentIndex(record[i]->findData(static_cast<quint32>(drop.id)));chance[i]->setValue(drop.denominator);
+        }else update();
+        rewardForm->addWidget(kind[i],i+1,0);rewardForm->addWidget(record[i],i+1,1);rewardForm->addWidget(chance[i],i+1,2);
+    }
+    tabs->addTab(rewards,"Drops");
+    if(!acceptDialog(dialog,layout))return false;
+    enemy.name=utf8(name->text().trimmed());for(int i=0;i<8;++i)enemy.parameters[i]=fields[i]->value();
+    enemy.exp=exp->value();enemy.gold=gold->value();enemy.skills.clear();enemy.drops.clear();
+    for(int i=0;i<skills->count();++i)if(skills->item(i)->checkState()==Qt::Checked)enemy.skills.push_back(skills->item(i)->data(Qt::UserRole).toUInt());
+    for(int i=0;i<3;++i)if(kind[i]->currentIndex()!=0)enemy.drops.push_back({static_cast<il::DropKind>(kind[i]->currentIndex()-1),record[i]->currentData().toUInt(),chance[i]->value()});
+    return true;
+}
+bool editTroop(QWidget* parent,il::TroopRecord& troop,const il::Database& db){
+    if(db.enemies.empty()){QMessageBox::warning(parent,"Troops","Create an enemy first.");return false;}
+    QDialog dialog(parent);dialog.setWindowTitle("Troop");dialog.resize(690,500);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* name=new QLineEdit(str(troop.name));name->setMaxLength(128);form->addRow("Name",name);
+    auto* list=new QListWidget;layout->addWidget(list,1);
+    auto* rewards=new QLabel;layout->addWidget(rewards);
+    auto members=troop.members;
+    auto rebuild=[&](int selected){
+        list->clear();il::TroopRecord preview;preview.members=members;
+        for(const auto& m:members){const auto* e=il::findEnemy(db,m.enemyId);
+            list->addItem(QStringLiteral("%1 (%2, %3)%4").arg(e?str(e->name):QStringLiteral("?")).arg(m.x).arg(m.y).arg(m.hidden?" [Hidden]":""));}
+        const auto total=il::troopRewards(db,preview);
+        rewards->setText(QStringLiteral("Potential rewards: %1 EXP / %2 gold").arg(static_cast<qlonglong>(total.exp)).arg(static_cast<qlonglong>(total.gold)));
+        if(selected>=0 && selected<list->count())list->setCurrentRow(selected);
+    };
+    auto configure=[&](il::TroopMember& member){
+        QDialog sub(&dialog);sub.setWindowTitle("Troop Member");
+        auto* box=new QVBoxLayout(&sub);auto* fields=new QFormLayout;box->addLayout(fields);
+        auto* enemy=new QComboBox;for(const auto& e:db.enemies)enemy->addItem(str(e.name),static_cast<quint32>(e.id));
+        if(member.enemyId)enemy->setCurrentIndex(enemy->findData(static_cast<quint32>(member.enemyId)));
+        auto* x=number(0,815,member.x);auto* y=number(0,623,member.y);
+        auto* hidden=new QCheckBox;hidden->setChecked(member.hidden);
+        fields->addRow("Enemy",enemy);fields->addRow("X",x);fields->addRow("Y",y);fields->addRow("Initially hidden",hidden);
+        if(!acceptDialog(sub,box))return false;
+        member={enemy->currentData().toUInt(),x->value(),y->value(),hidden->isChecked()};return true;
+    };
+    auto* row=new QHBoxLayout;layout->addLayout(row);
+    auto* add=new QPushButton("Add");auto* edit=new QPushButton("Edit");auto* remove=new QPushButton("Remove");
+    for(auto* b:{add,edit,remove})row->addWidget(b);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{if(members.size()>=il::maxTroopMembers)return;
+        il::TroopMember m;if(configure(m)){members.push_back(m);rebuild(static_cast<int>(members.size()-1));}});
+    QObject::connect(edit,&QPushButton::clicked,&dialog,[&]{int i=list->currentRow();if(i>=0 && configure(members[i]))rebuild(i);});
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{int i=list->currentRow();if(i>=0){members.erase(members.begin()+i);rebuild(i);}});
+    rebuild(0);if(!acceptDialog(dialog,layout))return false;
+    troop.name=utf8(name->text().trimmed());troop.members=std::move(members);return true;
+}
+bool editState(QWidget* parent,il::StateRecord& state,const il::Database&){
+    QDialog dialog(parent);dialog.setWindowTitle("State");dialog.resize(520,540);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* name=new QLineEdit(str(state.name));name->setMaxLength(128);
+    auto* icon=number(0,65535,state.icon);auto* priority=number(0,100,state.priority);
+    auto* restrict=new QComboBox;restrict->addItems({"None","Cannot Act"});restrict->setCurrentIndex(static_cast<int>(state.restriction));
+    auto* minimum=number(0,999,state.minTurns);auto* maximum=number(0,999,state.maxTurns);
+    auto* remove=new QCheckBox;remove->setChecked(state.removeAtBattleEnd);
+    form->addRow("Name",name);form->addRow("Icon",icon);form->addRow("Priority",priority);form->addRow("Restriction",restrict);
+    form->addRow("Minimum turns",minimum);form->addRow("Maximum turns",maximum);form->addRow("Remove at battle end",remove);
+    form->addRow(new QLabel("Parameter rates (%)"));
+    auto rates=parameterFields(form,state.rates,1000,false);
+    if(!acceptDialog(dialog,layout))return false;
+    state.name=utf8(name->text().trimmed());state.icon=icon->value();state.priority=priority->value();
+    state.restriction=static_cast<il::StateRestriction>(restrict->currentIndex());state.minTurns=minimum->value();state.maxTurns=maximum->value();
+    state.removeAtBattleEnd=remove->isChecked();for(int i=0;i<8;++i)state.rates[i]=rates[i]->value();return true;
+}
 template<class Record,class Edit>
 QWidget* makeTable(QDialog& dialog,il::Database& staged,std::vector<Record> il::Database::* member,Edit edit,bool& changed,const char* prefix){
     auto* tab=new QWidget;auto* layout=new QVBoxLayout(tab);
@@ -187,6 +291,9 @@ bool editDatabase(QWidget* parent,il::Database& database){
     tabs->addTab(makeTable(dialog,staged,&il::Database::items,[](QWidget* p,il::ItemRecord& i,const il::Database&){return editItem(p,i);},changed,"Item"),"Items");
     tabs->addTab(makeTable(dialog,staged,&il::Database::weapons,editEquipment<il::WeaponRecord>,changed,"Weapon"),"Weapons");
     tabs->addTab(makeTable(dialog,staged,&il::Database::armors,editEquipment<il::ArmorRecord>,changed,"Armor"),"Armors");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::enemies,editEnemy,changed,"Enemy"),"Enemies");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::troops,editTroop,changed,"Troop"),"Troops");
+    tabs->addTab(makeTable(dialog,staged,&il::Database::states,editState,changed,"State"),"States");
     if(!acceptDialog(dialog,layout) || !changed)return false;
     database=std::move(staged);return true;
 }

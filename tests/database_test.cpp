@@ -32,5 +32,17 @@ int main(){
     invalid=db;invalid.weapons.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.actors[0].armorIds[0]=1;CHECK(rejects([&]{validateDatabase(invalid);}));
     invalid=db;invalid.skills[0].tpCost=101;CHECK(rejects([&]{validateDatabase(invalid);}));
+    EnemyRecord slime;slime.id=1;slime.name="Slime";slime.exp=8;slime.gold=3;slime.skills={1};slime.drops={{DropKind::Item,1,4}};
+    db.enemies.push_back(slime);db.troops.push_back({1,"Slimes",{{1,100,200,false},{1,200,200,true}}});
+    StateRecord state;state.id=1;state.name="Weak";state.rates[2]=50;db.states.push_back(state);
+    validateDatabase(db);CHECK(findEnemy(db,1)&&findTroop(db,1)&&findState(db,1));
+    const auto rewards=troopRewards(db,db.troops[0]);CHECK(rewards.exp==16 && rewards.gold==6);
+    CHECK(stateParameters(equipped,state)[2]==12);
+    invalid=db;invalid.enemies.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.skills.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.items.clear();CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.enemies[0].drops[0].denominator=0;CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.troops[0].members[0].x=816;CHECK(rejects([&]{validateDatabase(invalid);}));
+    invalid=db;invalid.states[0].minTurns=4;CHECK(rejects([&]{validateDatabase(invalid);}));
     std::cout<<"Database tests passed\n";
 }

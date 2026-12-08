@@ -55,6 +55,43 @@ struct ArmorRecord {
     Parameters bonus{};
     ArmorSlot slot=ArmorSlot::Body;
 };
+enum class DropKind { Item, Weapon, Armor };
+struct EnemyDrop {
+    DropKind kind=DropKind::Item;
+    RecordId id=0;
+    int denominator=1; // 1 in denominator chance
+};
+struct EnemyRecord {
+    RecordId id=0;
+    std::string name;
+    Parameters parameters{100,10,10,10,10,10,10,10};
+    int exp=0,gold=0;
+    std::vector<RecordId> skills;
+    std::vector<EnemyDrop> drops;
+};
+struct TroopMember {
+    RecordId enemyId=0;
+    int x=408,y=312;
+    bool hidden=false;
+};
+struct TroopRecord {
+    RecordId id=0;
+    std::string name;
+    std::vector<TroopMember> members;
+};
+enum class StateRestriction { None, CannotAct };
+struct StateRecord {
+    RecordId id=0;
+    std::string name;
+    int icon=0,priority=50;
+    StateRestriction restriction=StateRestriction::None;
+    int minTurns=1,maxTurns=3;
+    bool removeAtBattleEnd=true;
+    Parameters rates{100,100,100,100,100,100,100,100};
+};
+constexpr std::size_t maxTroopMembers=8,maxEnemySkills=32,maxEnemyDrops=3;
+constexpr int maxReward=99999999;
+struct BattleRewards {long long exp=0,gold=0;};
 struct Database {
     std::vector<ActorRecord> actors;
     std::vector<ClassRecord> classes;
@@ -62,6 +99,9 @@ struct Database {
     std::vector<SkillRecord> skills;
     std::vector<WeaponRecord> weapons;
     std::vector<ArmorRecord> armors;
+    std::vector<EnemyRecord> enemies;
+    std::vector<TroopRecord> troops;
+    std::vector<StateRecord> states;
 };
 void validateDatabase(const Database& database);
 const ActorRecord* findActor(const Database& database,RecordId id) noexcept;
@@ -70,6 +110,11 @@ const ItemRecord* findItem(const Database& database,RecordId id) noexcept;
 const SkillRecord* findSkill(const Database&,RecordId) noexcept;
 const WeaponRecord* findWeapon(const Database&,RecordId) noexcept;
 const ArmorRecord* findArmor(const Database&,RecordId) noexcept;
+const EnemyRecord* findEnemy(const Database&,RecordId) noexcept;
+const TroopRecord* findTroop(const Database&,RecordId) noexcept;
+const StateRecord* findState(const Database&,RecordId) noexcept;
+BattleRewards troopRewards(const Database&,const TroopRecord&);
+Parameters stateParameters(const Parameters&,const StateRecord&);
 Parameters actorParameters(const Database&,const ActorRecord&,int level);
 Parameters classParameters(const ClassRecord& record,int level);
 }

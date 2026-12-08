@@ -78,10 +78,16 @@ int main() {
     il::WeaponRecord sword;sword.id=1;sword.name="Sword";sword.bonus[2]=12;doc.database.weapons.push_back(sword);
     il::ArmorRecord armor;armor.id=1;armor.name="Plate";armor.bonus[6]=-3;doc.database.armors.push_back(armor);
     doc.database.actors[0].weaponId=1;doc.database.actors[0].armorIds[2]=1;
+    il::EnemyRecord slime;slime.id=1;slime.name="Slime";slime.exp=8;slime.gold=3;slime.skills={1};slime.drops={{il::DropKind::Item,1,4}};
+    doc.database.enemies.push_back(slime);doc.database.troops.push_back({1,"Slimes",{{1,100,200,true}}});
+    il::StateRecord state;state.id=1;state.name="Weak";state.rates[2]=50;doc.database.states.push_back(state);
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     CHECK(decoded.sheets==doc.sheets);
+    CHECK(decoded.database.enemies.size()==1 && decoded.database.enemies[0].drops[0].denominator==4 && decoded.database.enemies[0].skills[0]==1);
+    CHECK(decoded.database.troops.size()==1 && decoded.database.troops[0].members[0].hidden && decoded.database.troops[0].members[0].x==100);
+    CHECK(decoded.database.states.size()==1 && decoded.database.states[0].rates[2]==50);
     CHECK(decoded.database.skills.size()==1 && decoded.database.skills[0].mpCost==4);
     CHECK(decoded.database.weapons.size()==1 && decoded.database.weapons[0].bonus[2]==12);
     CHECK(decoded.database.armors.size()==1 && decoded.database.armors[0].bonus[6]==-3);

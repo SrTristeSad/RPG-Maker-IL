@@ -23,9 +23,40 @@ const ItemRecord* findItem(const Database& db,RecordId id) noexcept{return find(
 const SkillRecord* findSkill(const Database& db,RecordId id) noexcept{return find(db.skills,id);}
 const WeaponRecord* findWeapon(const Database& db,RecordId id) noexcept{return find(db.weapons,id);}
 const ArmorRecord* findArmor(const Database& db,RecordId id) noexcept{return find(db.armors,id);}
+const EnemyRecord* findEnemy(const Database& db,RecordId id) noexcept{return find(db.enemies,id);}
+const TroopRecord* findTroop(const Database& db,RecordId id) noexcept{return find(db.troops,id);}
+const StateRecord* findState(const Database& db,RecordId id) noexcept{return find(db.states,id);}
 void validateDatabase(const Database& db){
     validateRecords(db.actors);validateRecords(db.classes);validateRecords(db.items);
     validateRecords(db.skills);validateRecords(db.weapons);validateRecords(db.armors);
+    validateRecords(db.enemies);validateRecords(db.troops);validateRecords(db.states);
+    for(const auto& e:db.enemies){
+        if(e.parameters[0]<1 || !std::all_of(e.parameters.begin(),e.parameters.end(),[](int n){return bounded(n,maxParameter);}) ||
+           !bounded(e.exp,maxReward) || !bounded(e.gold,maxReward) || e.skills.size()>maxEnemySkills || e.drops.size()>maxEnemyDrops)
+            throw std::invalid_argument("Invalid enemy");
+        std::set<RecordId> skills;
+        for(auto id:e.skills)if(!findSkill(db,id) || !skills.insert(id).second)throw std::invalid_argument("Invalid enemy skill");
+        for(const auto& drop:e.drops){
+            bool found=false;
+            switch(drop.kind){
+                case DropKind::Item:found=findItem(db,drop.id)!=nullptr;break;
+                case DropKind::Weapon:found=findWeapon(db,drop.id)!=nullptr;break;
+                case DropKind::Armor:found=findArmor(db,drop.id)!=nullptr;break;
+            }
+            if(!found || drop.denominator<1 || drop.denominator>1000)throw std::invalid_argument("Invalid enemy drop");
+        }
+    }
+    for(const auto& troop:db.troops){
+        if(troop.members.empty() || troop.members.size()>maxTroopMembers)throw std::invalid_argument("Invalid troop size");
+        for(const auto& m:troop.members)if(!findEnemy(db,m.enemyId) || !bounded(m.x,815) || !bounded(m.y,623))
+            throw std::invalid_argument("Invalid troop member");
+    }
+    for(const auto& s:db.states){
+        if(!bounded(s.icon,65535) || !bounded(s.priority,100) || s.minTurns<0 || s.maxTurns<s.minTurns || s.maxTurns>999 ||
+           (s.restriction!=StateRestriction::None && s.restriction!=StateRestriction::CannotAct) ||
+           !std::all_of(s.rates.begin(),s.rates.end(),[](int n){return bounded(n,1000);}))
+            throw std::invalid_argument("Invalid state");
+    }
     const auto validEquipment=[](const auto& item){
         return item.description.size()<=4096 && bounded(item.icon,65535) && bounded(item.price,maxItemPrice) &&
             std::all_of(item.bonus.begin(),item.bonus.end(),[](int n){return n>=-maxParameter && n<=maxParameter;});
@@ -59,6 +90,23 @@ void validateDatabase(const Database& db){
            (item.scope!=ItemScope::None && item.scope!=ItemScope::OneAlly && item.scope!=ItemScope::AllAllies))
             throw std::invalid_argument("Invalid item attributes");
     }
+}
+BattleRewards troopRewards(const Database& db,const TroopRecord& troop){
+    BattleRewards rewards;
+    for(const auto& member:troop.members){
+        const auto* enemy=findEnemy(db,member.enemyId);
+        if(!enemy)throw std::invalid_argument("Unknown troop enemy");
+        rewards.exp+=enemy->exp;rewards.gold+=enemy->gold;
+    }
+    return rewards; // potential total, not awarded until battle logic exists
+}
+Parameters stateParameters(const Parameters& base,const StateRecord& state){
+    Parameters result{};
+    for(std::size_t i=0;i<8;++i){
+        const auto value=static_cast<long long>(base[i])*state.rates[i]/100;
+        result[i]=static_cast<int>(std::clamp(value,static_cast<long long>(i==0?1:0),static_cast<long long>(maxParameter)));
+    }
+    return result;
 }
 Parameters actorParameters(const Database& db,const ActorRecord& actor,int level){
     const auto* klass=findClass(db,actor.classId);
