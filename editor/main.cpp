@@ -266,7 +266,7 @@ private:
         selectedMap_=id;
         edits_=&it->second;
         workspace_->setEditor(edits_);
-        rebuildMapTree();
+        workspace_->selectMapItem(id);
         refresh();
     }
     void createDocument(const QString& title) {
@@ -357,6 +357,8 @@ private:
         catch(...) {histories_.erase(id);throw;}
         document_->nextMapId=id+1;
         dirty_=true;
+        selectedMap_=id;
+        rebuildMapTree();
         selectMap(id);
     }
     void changeMap(const std::string& name,il::MapId parent,int width,int height) {
@@ -394,7 +396,9 @@ private:
         workspace_->setEditor(nullptr);
         document_->maps.erase(it);histories_.erase(id);
         dirty_=true;
-        selectMap(parent?parent:il::initialMapId);
+        selectedMap_=parent?parent:il::initialMapId;
+        rebuildMapTree();
+        selectMap(selectedMap_);
     }
 
     void showError(const QString& caption,const std::exception& error) {

@@ -21,6 +21,7 @@ public:
     explicit MapWorkspace(QWidget* parent=nullptr);
     void setEditor(il::MapEdit* editor);
     void setProjectOpen(bool open);
+    void selectMapItem(il::MapId selected);
     void setMapTree(const std::vector<il::MapInfo>& maps,il::MapId selected);
     std::function<void(il::MapId)> mapSelected;
     void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);

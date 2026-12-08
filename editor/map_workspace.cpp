@@ -34,6 +34,7 @@
 #include <QTabWidget>
 #include <QToolBar>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QString>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -496,6 +497,16 @@ void MapWorkspace::pickBrush(il::TileId id) {
 }
 void MapWorkspace::setEditor(il::MapEdit* editor) { editor_=editor; canvas_->setEditor(editor); }
 void MapWorkspace::setProjectOpen(bool open) { tabs_->setEnabled(open); maps_->setEnabled(open); scroll_->setEnabled(open); }
+void MapWorkspace::selectMapItem(il::MapId selected) {
+    const QSignalBlocker blocker(maps_);
+    for(QTreeWidgetItemIterator it(maps_);*it;++it) {
+        if((*it)->data(0,Qt::UserRole).toUInt()!=selected) continue;
+        maps_->setCurrentItem(*it);
+        mapName_=(*it)->text(0);
+        coordinates_->setText(mapName_);
+        return;
+    }
+}
 void MapWorkspace::setMapTree(const std::vector<il::MapInfo>& maps,il::MapId selected) {
     const QSignalBlocker blocker(maps_);
     maps_->clear();
