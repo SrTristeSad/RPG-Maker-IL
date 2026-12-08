@@ -10,6 +10,7 @@ public:
     explicit ParallelEvents(GameState& state,const CommonEvents* common=nullptr):state_(state),common_(common){}
     void tick(const std::vector<MapEvent>& events,MapId map,int elapsedMs);
     std::size_t count() const noexcept {return running_.size();}
+    void reset() noexcept {running_.clear();map_=0;}
 private:
     struct Running {
         const EventPage* page;
@@ -26,6 +27,7 @@ public:
     void tick(std::vector<MapEvent>& events,MapId map,const MapGrid& grid,
               const TileProperties& properties,const GameState& state,
               std::optional<Cell> player,int elapsedMs,bool paused);
+    void reset() noexcept {progress_.clear();}
     Direction facing(EventId event) const noexcept;
     float visualX(const MapEvent& event) const noexcept;
     float visualY(const MapEvent& event) const noexcept;

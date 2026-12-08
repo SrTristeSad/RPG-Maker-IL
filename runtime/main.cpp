@@ -9,6 +9,7 @@
 #include "event_scheduler.hpp"
 #include "lua_script.hpp"
 #include "battle.hpp"
+#include "save_game.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -205,13 +206,14 @@ struct BattleAnimation {
             {p.x-rect.width/2.f,p.y-rect.height/2.f,static_cast<float>(rect.width),static_cast<float>(rect.height)});
     }
 };
-enum class FieldMode { Status, Item, Skill, Equip, Formation };
+enum class FieldMode { Status, Item, Skill, Equip, Formation, Save, Load };
 struct FieldMenu {
     bool open=false;
     FieldMode mode=FieldMode::Status;
     std::size_t actor=0,selection=0;
     int slot=0;
     std::string notice;
+    bool confirm=false;
 };
 struct FieldEntry {il::RecordId id;std::string name;};
 std::vector<FieldEntry> fieldOptions(const FieldMenu& menu,const il::Party& party,const il::Database& db){
@@ -239,16 +241,19 @@ void renderField(SDL_Renderer* r,const FieldMenu& menu,const il::Party& party,co
         if(ascii.size()>94)ascii.resize(94);
         require(SDL_SetRenderDrawColor(r,245,245,245,255));require(SDL_RenderDebugText(r,x,y,ascii.c_str()));
     };
-    const char* names[]={"Status","Items","Skills","Equipment","Formation"};
+    const char* names[]={"Status","Items","Skills","Equipment","Formation","Save","Load"};
     line(24,20,std::string("Party / ")+names[static_cast<int>(menu.mode)]+" | "+il::term(db,il::Term::Gold)+": "+std::to_string(party.gold));
-    line(24,42,"F1 Status | F2 Items | F3 Skills | F4 Equip | F5 Formation");
+    line(24,42,"F1 Status | F2 Items | F3 Skills | F4 Equip | F5 Formation | F6 Save | F7 Load");
     solid(r,{12,68,viewW-24,115},15,22,34);
     for(std::size_t i=0;i<party.actors.size();++i){
         const auto& a=party.actors[i];const auto& b=a.battler;
         line(24,82+i*22,std::string(i==menu.actor?"> ":"  ")+std::to_string(i+1)+". "+b.name+" Lv"+std::to_string(a.level)+
             " HP "+std::to_string(b.hp)+"/"+std::to_string(b.parameters[0])+" MP "+std::to_string(b.mp)+"/"+std::to_string(b.parameters[1])+" EXP "+std::to_string(a.exp));
     }
-    if(menu.actor<party.actors.size()){
+    if(menu.mode==FieldMode::Save || menu.mode==FieldMode::Load){
+        for(int i=0;i<3;++i)line(24,210+i*28,std::string(menu.selection==static_cast<std::size_t>(i)?"> ":"  ")+"Slot "+std::to_string(i+1));
+        line(24,318,"Up/Down: select slot | Enter: confirm");
+    }else if(menu.actor<party.actors.size()){
         const auto& a=party.actors[menu.actor];
         if(menu.mode==FieldMode::Status){
             const auto p=il::effectiveParameters(db,a.battler);
@@ -469,6 +474,7 @@ int main(int argc,char** argv){
             battle.reset();
         }
         FieldMenu field;
+        const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
         bool running=true;
         auto last=SDL_GetTicks();
         do{
@@ -484,7 +490,7 @@ int main(int argc,char** argv){
                         case SDLK_UP:menuMove=-1;break;case SDLK_DOWN:menuMove=1;break;
                         case SDLK_LEFT:fieldMove=-1;break;case SDLK_RIGHT:fieldMove=1;break;
                         case SDLK_TAB:toggleField=true;break;
-                        case SDLK_F1:fieldMode=0;break;case SDLK_F2:fieldMode=1;break;case SDLK_F3:fieldMode=2;break;case SDLK_F4:fieldMode=3;break;case SDLK_F5:fieldMode=4;break;
+                        case SDLK_F1:fieldMode=0;break;case SDLK_F2:fieldMode=1;break;case SDLK_F3:fieldMode=2;break;case SDLK_F4:fieldMode=3;break;case SDLK_F5:fieldMode=4;break;case SDLK_F6:fieldMode=5;break;case SDLK_F7:fieldMode=6;break;
                         default:break;
                     }
                 }
@@ -494,10 +500,37 @@ int main(int argc,char** argv){
             const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
             if(escape && !field.open)running=false;
             if(!running)break;
-            if(field.open && (escape || toggleField)){field.open=false;last=now;continue;}
+            if(field.open && (escape || toggleField)){field.open=false;field.confirm=false;last=now;continue;}
             if(toggleField && !battle && !sequence.active() && !pendingEncounter && player && !player->moving()){field.open=true;field.notice.clear();}
             if(field.open){
-                if(fieldMode>=0){field.mode=static_cast<FieldMode>(fieldMode);field.selection=0;field.notice.clear();}
+                if(fieldMode>=0){field.mode=static_cast<FieldMode>(fieldMode);field.selection=0;field.notice.clear();field.confirm=false;}
+                if(field.mode==FieldMode::Save || field.mode==FieldMode::Load){
+                    if(menuMove){field.selection=static_cast<std::size_t>(std::clamp(static_cast<int>(field.selection)+menuMove,0,2));field.confirm=false;field.notice.clear();}
+                    if(action){
+                        if(argc<2 || smoke)field.notice="Save slots require a project file.";
+                        else if(!field.confirm){field.confirm=true;field.notice=field.mode==FieldMode::Save?"Enter again to save / overwrite.":"Enter again to replace current progress.";}
+                        else{
+                            field.confirm=false;
+                            try{
+                                const auto path=savePath(field.selection);
+                                if(field.mode==FieldMode::Save){
+                                    il::writeSave(path,document,il::captureGame(document,*player,mapId,party,sequence.state));
+                                    field.notice="Game saved.";
+                                }else{
+                                    auto loaded=il::readSave(path,document);
+                                    const auto* destination=findMap(loaded.position.map);
+                                    // All validation and allocations are complete before replacing live state.
+                                    for(auto& e:document.events)e.cell=loaded.eventPositions.at(e.id);
+                                    party=std::move(loaded.party);sequence.state=std::move(loaded.state);
+                                    mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
+                                    parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
+                                    field.actor=0;field.notice="Game loaded.";
+                                }
+                            }catch(const std::exception& error){field.notice=error.what();}
+                        }
+                    }
+                    renderField(renderer.get(),field,party,document.database);last=now;if(!smoke)SDL_Delay(16);continue;
+                }
                 if(choice>=0 && static_cast<std::size_t>(choice)<party.actors.size()){
                     field.actor=static_cast<std::size_t>(choice);field.selection=0;field.notice.clear();
                 }
