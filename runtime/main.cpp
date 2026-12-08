@@ -182,7 +182,14 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
     require(SDL_RenderPresent(r));
 }
 // Diagnostic battle view. Full battle UI is a later stage.
-void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& party){
+enum class BattleMenu { Attack, Skill, Item };
+std::vector<il::RecordId> battleOptions(BattleMenu menu,const il::Database& db,const il::Party& party){
+    std::vector<il::RecordId> ids;
+    if(menu==BattleMenu::Skill)for(const auto& s:db.skills)ids.push_back(s.id);
+    if(menu==BattleMenu::Item)for(const auto& item:db.items)if(party.count(il::DropKind::Item,item.id)>0)ids.push_back(item.id);
+    return ids;
+}
+void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& party,const il::Database& db,BattleMenu menu=BattleMenu::Attack,std::size_t selected=0){
     require(SDL_SetRenderDrawColor(r,29,36,52,255));require(SDL_RenderClear(r));
     require(SDL_SetRenderDrawColor(r,245,245,245,255));
     require(SDL_RenderDebugText(r,24,18,("Battle test / Round "+std::to_string(battle.round())).c_str()));
@@ -204,7 +211,25 @@ void renderBattle(SDL_Renderer* r,const il::Battle& battle,const il::Party& part
         require(SDL_RenderDebugText(r,24,viewH-148+static_cast<float>(i)*18,line.c_str()));
     }
     require(SDL_RenderDebugText(r,24,viewH-60,battle.log().substr(0,94).c_str()));
-    require(SDL_RenderDebugText(r,24,viewH-30,battle.result()==il::BattleResult::Ongoing?"1-8: Attack enemy / G: Guard / Enter: advance restricted turn":"Enter: Return to map"));
+    if(battle.result()==il::BattleResult::Ongoing){
+        const auto ids=battleOptions(menu,db,party);
+        std::string mode="Attack";
+        if(menu==BattleMenu::Skill || menu==BattleMenu::Item){
+            mode=menu==BattleMenu::Skill?"Skill: ":"Item: ";
+            if(ids.empty())mode+="(none)";
+            else{
+                const auto id=ids[std::min(selected,ids.size()-1)];
+                if(menu==BattleMenu::Skill){
+                    const auto* skill=il::findSkill(db,id);
+                    mode+=skill->name.substr(0,30)+" MP "+std::to_string(skill->mpCost);
+                }else{
+                    mode+=il::findItem(db,id)->name.substr(0,30)+" x"+std::to_string(party.count(il::DropKind::Item,id));
+                }
+            }
+        }
+        require(SDL_RenderDebugText(r,24,viewH-45,mode.c_str()));
+        require(SDL_RenderDebugText(r,24,viewH-27,"A/S/I: Attack/Skill/Item | Up/Down: Select | 1-8: Target | G: Guard"));
+    }else require(SDL_RenderDebugText(r,24,viewH-30,"Enter: Return to map"));
     require(SDL_RenderPresent(r));
 }
 il::ProjectDocument sampleProject(){
@@ -313,27 +338,30 @@ int main(int argc,char** argv){
             if(mapId!=2 || !player || player->cell().x!=0)return 10;
             sequence.message="Welcome!";
         }
-        std::vector<il::RecordId> startingActors;
-        for(const auto& a:document.database.actors){if(startingActors.size()>=il::maxPartySize)break;startingActors.push_back(a.id);}
+        const auto startingActors=il::initialParty(document);
         auto party=il::createParty(document.database,startingActors);
         std::optional<il::Battle> battle;
+        bool eventBattle=false;
+        BattleMenu battleMenu=BattleMenu::Attack;std::size_t selection=0;
+        std::uint32_t battleSeed=1;
         if(smoke){
             battle.emplace(document.database,party,1);
-            renderBattle(renderer.get(),*battle,party);
+            renderBattle(renderer.get(),*battle,party,document.database);
             if(!battle->act(il::BattleAction::Attack,0) || battle->result()!=il::BattleResult::Victory || party.gold!=5)return 12;
             battle.reset();
         }
         bool running=true;
         auto last=SDL_GetTicks();
         do{
-            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;
+            SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false;int menuMode=-1,menuMove=0;
             while(SDL_PollEvent(&event)){
                 if(event.type==SDL_EVENT_QUIT || (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE))running=false;
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat){
                     switch(event.key.key){
                         case SDLK_1:choice=0;break;case SDLK_2:choice=1;break;
                         case SDLK_3:choice=2;break;case SDLK_4:choice=3;break;case SDLK_5:choice=4;break;case SDLK_6:choice=5;break;
-                        case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=true;break;case SDLK_G:guard=true;break;default:break;
+                        case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=true;break;case SDLK_G:guard=true;break;case SDLK_A:menuMode=0;break;case SDLK_S:menuMode=1;break;case SDLK_I:menuMode=2;break;
+                        case SDLK_UP:menuMove=-1;break;case SDLK_DOWN:menuMove=1;break;default:break;
                     }
                 }
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && (event.key.key==SDLK_RETURN || event.key.key==SDLK_SPACE || event.key.key==SDLK_Z))action=true;
@@ -342,17 +370,46 @@ int main(int argc,char** argv){
             const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
             if(battleTest && !battle && !sequence.active() && player && !player->moving()){
                 if(!party.actors.empty() && !document.database.troops.empty()){
-                    try{battle.emplace(document.database,party,document.database.troops.front().id);}
+                    try{battle.emplace(document.database,party,document.database.troops.front().id,battleSeed++);eventBattle=false;battleMenu=BattleMenu::Attack;selection=0;}
                     catch(const std::invalid_argument& error){sequence.message=error.what();}
                 }else sequence.message="Battle test requires actors and troops in the database.";
             }
+            if(!battle && sequence.battleRequest){
+                try{
+                    battle.emplace(document.database,party,static_cast<il::RecordId>(sequence.battleRequest->troopId),battleSeed++);
+                    eventBattle=true;battleMenu=BattleMenu::Attack;selection=0;
+                }catch(const std::invalid_argument& error){
+                    sequence.finishBattle(0);
+                    if(sequence.message.empty())sequence.message=error.what();
+                }
+            }
             if(battle){
                 if(battle->result()!=il::BattleResult::Ongoing){
-                    if(action){if(battle->result()==il::BattleResult::Defeat)party=il::createParty(document.database,startingActors);battle.reset();}
-                }else if(choice>=0)battle->act(il::BattleAction::Attack,static_cast<std::size_t>(choice));
-                else if(guard)battle->act(il::BattleAction::Guard);
-                else if(action)battle->advanceRestrictedRound();
-                if(battle)renderBattle(renderer.get(),*battle,party);
+                    if(action){
+                        const bool won=battle->result()==il::BattleResult::Victory;
+                        battle.reset();
+                        if(eventBattle)sequence.finishBattle(won?1:2);
+                        else if(!won)party=il::createParty(document.database,startingActors);
+                        eventBattle=false;
+                    }
+                }else{
+                    if(menuMode>=0){battleMenu=static_cast<BattleMenu>(menuMode);selection=0;}
+                    const auto options=battleOptions(battleMenu,document.database,party);
+                    if(!options.empty()){
+                        selection=std::min(selection,options.size()-1);
+                        if(menuMove<0 && selection>0)--selection;
+                        if(menuMove>0 && selection+1<options.size())++selection;
+                    }
+                    bool acted=false;
+                    if(guard)acted=battle->act(il::BattleAction::Guard);
+                    else if(choice>=0){
+                        const auto target=static_cast<std::size_t>(choice);
+                        if(battleMenu==BattleMenu::Attack)acted=battle->act(il::BattleAction::Attack,target);
+                        else if(!options.empty())acted=battle->act(battleMenu==BattleMenu::Skill?il::BattleAction::Skill:il::BattleAction::Item,target,options[selection]);
+                    }else if(action)battle->advanceRestrictedRound();
+                    if(acted){battleMenu=BattleMenu::Attack;selection=0;}
+                }
+                if(battle)renderBattle(renderer.get(),*battle,party,document.database,battleMenu,selection);
                 last=now;
                 if(!smoke)SDL_Delay(16);
                 continue;

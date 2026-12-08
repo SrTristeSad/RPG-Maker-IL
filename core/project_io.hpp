@@ -27,7 +27,10 @@ struct ProjectDocument {
     std::vector<MapEvent> events{};
     CommonEvents commonEvents{};
     Database database{};
+    std::optional<std::vector<RecordId>> startingParty{};
 };
+void validateRpgReferences(const ProjectDocument& document);
+std::vector<RecordId> initialParty(const ProjectDocument& document);
 std::vector<MapInfo> mapInfos(const ProjectDocument& document);
 std::string encodeProject(const ProjectDocument& document);
 ProjectDocument decodeProject(std::string_view json);

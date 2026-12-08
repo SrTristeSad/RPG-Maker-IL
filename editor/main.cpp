@@ -113,7 +113,13 @@ public:
         database_=resource->addAction("Database...");
         database_->setShortcut(QKeySequence(Qt::Key_F9));
         connect(database_,&QAction::triggered,this,[this]{
-            if(document_ && editDatabase(this,document_->database)){dirty_=true;refresh();}
+            if(!document_)return;
+            auto next=document_->database;
+            if(editDatabase(this,next)){
+                auto old=std::move(document_->database);document_->database=std::move(next);
+                try{il::validateRpgReferences(*document_);dirty_=true;refresh();}
+                catch(const std::exception& e){document_->database=std::move(old);QMessageBox::warning(this,"Database",QString::fromUtf8(e.what()));}
+            }
         });
         import_=resource->addAction("Import Tileset PNG...");
         connect(import_,&QAction::triggered,this,[this]{ importTileset(); });
@@ -126,15 +132,29 @@ public:
         auto* events=menuBar()->addMenu("&Events");
         events_=events->addAction("Map Events...");
         connect(events_,&QAction::triggered,this,[this]{
-            if(document_ && editMapEvents(this,document_->events,il::mapInfos(*document_),selectedMap_,document_->commonEvents)){dirty_=true;refresh();}
+            if(!document_)return;
+            auto next=document_->events;
+            if(editMapEvents(this,next,il::mapInfos(*document_),selectedMap_,document_->commonEvents)){
+                auto old=std::move(document_->events);document_->events=std::move(next);
+                try{il::validateRpgReferences(*document_);dirty_=true;refresh();}
+                catch(const std::exception& e){document_->events=std::move(old);QMessageBox::warning(this,"Events",QString::fromUtf8(e.what()));}
+            }
         });
         commonEvents_=events->addAction("Common Events...");
         connect(commonEvents_,&QAction::triggered,this,[this]{
-            if(document_ && editCommonEvents(this,document_->commonEvents,document_->events,il::mapInfos(*document_))){dirty_=true;refresh();}
+            if(!document_)return;
+            auto next=document_->commonEvents;
+            if(editCommonEvents(this,next,document_->events,il::mapInfos(*document_))){
+                auto old=std::move(document_->commonEvents);document_->commonEvents=std::move(next);
+                try{il::validateRpgReferences(*document_);dirty_=true;refresh();}
+                catch(const std::exception& e){document_->commonEvents=std::move(old);QMessageBox::warning(this,"Common Events",QString::fromUtf8(e.what()));}
+            }
         });
         auto* game = menuBar()->addMenu("&Game");
         startPosition_=game->addAction("Set Player Start...");
         character_=game->addAction("Import Player Sprite...");
+        party_=game->addAction("Starting Party...");
+        connect(party_,&QAction::triggered,this,[this]{editStartingParty();});
         connect(startPosition_,&QAction::triggered,this,[this]{setPlayerStart();});
         connect(character_,&QAction::triggered,this,[this]{importPlayerSprite();});
         auto* test = game->addAction("Test runtime");
@@ -243,7 +263,7 @@ private:
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
-    QAction *startPosition_=nullptr,*character_=nullptr;
+    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
@@ -261,6 +281,7 @@ private:
         workspace_->setEvents(open?document_->events:std::vector<il::MapEvent>{},selectedMap_);
         startPosition_->setEnabled(open);
         character_->setEnabled(open);
+        party_->setEnabled(open);
         mapNew_->setEnabled(open);
         mapEdit_->setEnabled(open);
         mapCopy_->setEnabled(open);
@@ -531,6 +552,32 @@ private:
         } catch (const std::exception& error) { showError("Tileset import failed",error); }
     }
 
+    void editStartingParty(){
+        if(!document_)return;
+        QDialog dialog(this);dialog.setWindowTitle("Starting Party");
+        auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+        const auto ids=il::initialParty(*document_);
+        std::array<QComboBox*,4> partySlots{};
+        for(std::size_t i=0;i<partySlots.size();++i){
+            auto* box=new QComboBox;partySlots[i]=box;box->addItem("(Empty)",0u);
+            for(const auto& actor:document_->database.actors)
+                box->addItem(fromUtf8(actor.name),static_cast<quint32>(actor.id));
+            if(i<ids.size())box->setCurrentIndex(box->findData(static_cast<quint32>(ids[i])));
+            form->addRow(QStringLiteral("Member %1").arg(static_cast<int>(i+1)),box);
+        }
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        if(dialog.exec()!=QDialog::Accepted)return;
+        std::vector<il::RecordId> next;
+        for(auto* box:partySlots)if(const auto id=box->currentData().toUInt()){
+            if(std::find(next.begin(),next.end(),id)!=next.end()){
+                QMessageBox::warning(this,"Starting Party","An actor cannot appear twice.");return;
+            }
+            next.push_back(id);
+        }
+        document_->startingParty=std::move(next);dirty_=true;refresh();
+    }
     void setPlayerStart() {
         if(!document_ || !edits_) return;
         QDialog dialog(this);dialog.setWindowTitle("Player Start");

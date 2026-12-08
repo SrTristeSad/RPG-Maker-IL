@@ -53,6 +53,7 @@ void validateDocument(const ProjectDocument& d) {
     validateMapCatalog(infos,d.nextMapId);
     validateEvents(d.events,infos,d.commonEvents);
     validateDatabase(d.database);
+    validateRpgReferences(d);
     if(d.playerStart) {
         const auto& start=*d.playerStart;
         bool valid=false;
@@ -230,6 +231,7 @@ std::string encodeProject(const ProjectDocument& d) {
     }
     for(const auto& s:d.database.states)states.push_back(Json{{"id",s.id},{"name",s.name},{"icon",s.icon},{"priority",s.priority},
         {"restriction",static_cast<int>(s.restriction)},{"minTurns",s.minTurns},{"maxTurns",s.maxTurns},{"removeAtBattleEnd",s.removeAtBattleEnd},{"rates",s.rates}});
+    if(d.startingParty)root["startingParty"]=*d.startingParty;
     root["database"]=Json{{"actors",std::move(actors)},{"classes",std::move(classes)},{"items",std::move(items)},
         {"skills",std::move(skills)},{"weapons",std::move(weapons)},{"armors",std::move(armors)},
         {"enemies",std::move(enemies)},{"troops",std::move(troops)},{"states",std::move(states)}};
@@ -326,7 +328,7 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),14));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),15));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));
             if(c.contains("target")){
@@ -467,10 +469,37 @@ ProjectDocument decodeProject(std::string_view text) {
             static_cast<StateRestriction>(number(row,"restriction",1)),number(row,"minTurns",999),number(row,"maxTurns",999),
             row.at("removeAtBattleEnd").get<bool>(),params(row,"rates")});
     }
+    if(root.contains("startingParty")){
+        const auto& list=root.at("startingParty");
+        if(!list.is_array() || list.size()>4)throw std::invalid_argument("Invalid starting party");
+        std::vector<RecordId> ids;
+        for(const auto& id:list)ids.push_back(static_cast<RecordId>(integer(id,maxRecordId)));
+        result.startingParty=std::move(ids);
+    }
     validateDocument(result);
     return result;
 }
 
+std::vector<RecordId> initialParty(const ProjectDocument& document){
+    if(document.startingParty)return *document.startingParty;
+    std::vector<RecordId> ids;
+    for(const auto& actor:document.database.actors){if(ids.size()==4)break;ids.push_back(actor.id);}
+    return ids;
+}
+void validateRpgReferences(const ProjectDocument& document){
+    const auto ids=initialParty(document);
+    if(ids.size()>4)throw std::invalid_argument("Starting party exceeds four actors");
+    for(std::size_t i=0;i<ids.size();++i)
+        if(!findActor(document.database,ids[i]) || std::find(ids.begin(),ids.begin()+i,ids[i])!=ids.begin()+i)
+            throw std::invalid_argument("Invalid or duplicate starting actor");
+    const auto check=[&](const std::vector<EventCommand>& commands){
+        for(const auto& c:commands)if(c.kind==CommandKind::Battle &&
+            !findTroop(document.database,static_cast<RecordId>(c.index)))
+            throw std::invalid_argument("Battle Processing references a missing troop");
+    };
+    for(const auto& e:document.events)for(const auto& p:e.pages)check(p.commands);
+    for(const auto& e:document.commonEvents)check(e.commands);
+}
 ProjectDocument loadProject(const std::filesystem::path& path) {
     std::ifstream input(path,std::ios::binary);
     if (!input) throw std::runtime_error("Cannot open project");

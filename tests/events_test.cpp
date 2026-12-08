@@ -103,5 +103,12 @@ int main(){
     unavailable.dismissMessage();CHECK(!unavailable.active());
     scriptEvent.pages[0].trigger=EventTrigger::Parallel;
     rejected=false;try{validateEvents({scriptEvent},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    MapEvent encounter{80,1,{0,0},"Encounter"};
+    EventPage fight;fight.commands={{CommandKind::Battle,"",{},1,10},{CommandKind::IfVariableEqual,"",{},10,1},
+        {CommandKind::Text,"Won"},{CommandKind::Else},{CommandKind::Text,"Lost"},{CommandKind::End}};
+    encounter.pages={fight};EventSequence battleSeq;
+    battleSeq.begin(encounter);CHECK(battleSeq.active() && battleSeq.battleRequest && battleSeq.battleRequest->troopId==1);
+    battleSeq.tick(1000);CHECK(battleSeq.message.empty());CHECK(battleSeq.finishBattle(1) && battleSeq.message=="Won");
+    battleSeq.dismissMessage();CHECK(!battleSeq.active());battleSeq.begin(encounter);CHECK(battleSeq.finishBattle(2) && battleSeq.message=="Lost");
     std::cout<<"Event tests passed\n";
 }

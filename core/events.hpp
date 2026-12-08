@@ -11,7 +11,7 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -74,6 +74,7 @@ bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell cell,const G
 constexpr std::size_t maxScriptBytes=8192;
 // Returns an empty string on success or a diagnostic on failure.
 using ScriptRunner=std::string(*)(std::string_view,GameState&,EventId);
+struct BattleRequest {int troopId,resultVariable;};
 struct EventSequence {
     explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}
     GameState state;
@@ -81,9 +82,11 @@ struct EventSequence {
     std::optional<PlayerStart> transfer;
     std::vector<std::string> choices;
     int waitMs=0;
+    std::optional<BattleRequest> battleRequest;
+    bool finishBattle(int result);
     bool choose(std::size_t index);
     void tick(int elapsedMs);
-    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || cursor_<commands_.size();}
+    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || cursor_<commands_.size();}
     void begin(const MapEvent& event);
     void advance();
     void dismissMessage() {message.clear();advance();}
