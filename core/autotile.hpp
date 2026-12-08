@@ -28,9 +28,16 @@ constexpr TileId a1TileBase=4160;
 constexpr int a1TileCount=16;
 bool isA1Tile(TileId id) noexcept;
 bool isWaterfall(TileId id) noexcept;
+constexpr TileId a3TileBase=4224,a4TileBase=4288;
+constexpr int a3TileCount=32,a4TileCount=48;
+bool isA3Tile(TileId id) noexcept;
+bool isA4Tile(TileId id) noexcept;
+bool isAutotile(TileId id) noexcept;
 struct PixelRect { int x,y,width,height; };
 // Compute 4 source rectangles from one standard 768 x 576 A2 sheet.
 std::array<PixelRect,4> a2SourceRects(TileId id,std::uint8_t mask);
+std::array<PixelRect,4> a3SourceRects(TileId id,std::uint8_t mask);
+std::array<PixelRect,4> a4SourceRects(TileId id,std::uint8_t mask);
 // Tick is a nonnegative animation counter, not a saved tile variant.
 std::array<PixelRect,4> a1SourceRects(TileId id,std::uint8_t mask,std::uint32_t tick);
 }

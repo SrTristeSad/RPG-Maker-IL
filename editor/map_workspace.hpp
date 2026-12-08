@@ -22,7 +22,7 @@ public:
     void setMapName(const QString& name);
     void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);
     void notifyChange();
-    using SheetImages = std::array<QImage,6>;
+    using SheetImages = std::array<QImage,9>;
     static SheetImages decodeSheets(const il::TilesetSheets& sheets);
     void setSheets(SheetImages images);
     std::function<void()> changed;

@@ -28,3 +28,5 @@ Optional `tilesets` contains four hex-encoded PNG byte strings for tabs B–E. M
 The optional `a2Tileset` field is a hex-encoded 768 x 576 PNG. It shares the same combined 2 MiB PNG budget. Existing B–E arrays still have four entries; missing A2 means no A2 sheet. Older editors may ignore and drop the A2 field on save; do not use an older editor to resave A2 projects.
 
 Optional `a1Tileset` stores a 768x576 PNG in the same embedded format and combined 2 MiB budget. Existing A2 and B–E fields and IDs are unchanged. Older editors may drop unknown sheet fields when saving; use the current editor for these projects.
+
+Optional `a3Tileset`, `a4Tileset`, and `a5Tileset` fields embed PNG data with dimensions 768x384, 768x720 and 384x768 respectively. All sheets still share the provisional 2 MiB compressed budget. Existing fields and tile IDs are preserved; older editors may discard unknown fields on save.

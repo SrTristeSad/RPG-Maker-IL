@@ -84,4 +84,34 @@ std::array<PixelRect,4> a1SourceRects(TileId id,std::uint8_t mask,std::uint32_t 
     }
     return result;
 }
+bool isA3Tile(TileId id) noexcept {return id>=a3TileBase && id<a3TileBase+a3TileCount;}
+bool isA4Tile(TileId id) noexcept {return id>=a4TileBase && id<a4TileBase+a4TileCount;}
+bool isAutotile(TileId id) noexcept {return isA1Tile(id)||isA2Tile(id)||isA3Tile(id)||isA4Tile(id);}
+namespace {
+std::array<PixelRect,4> wallRects(int x,int y,std::uint8_t mask) {
+    std::array<PixelRect,4> result{};
+    for(int i=0;i<4;++i) {
+        const bool right=i%2!=0,bottom=i/2!=0;
+        const int qx=right?((mask&East)?1:3):((mask&West)?2:0);
+        const int qy=bottom?((mask&South)?1:3):((mask&North)?2:0);
+        result[i]={x+qx*24,y+qy*24,24,24};
+    }
+    return result;
+}
+}
+std::array<PixelRect,4> a3SourceRects(TileId id,std::uint8_t mask) {
+    if (!isA3Tile(id)) throw std::invalid_argument("Not an A3 tile ID");
+    const int k=static_cast<int>(id-a3TileBase);
+    return wallRects((k%8)*96,(k/8)*96,mask);
+}
+std::array<PixelRect,4> a4SourceRects(TileId id,std::uint8_t mask) {
+    if (!isA4Tile(id)) throw std::invalid_argument("Not an A4 tile ID");
+    const int k=static_cast<int>(id-a4TileBase),row=k/8;
+    const int x=(k%8)*96,y=(row/2)*240+(row%2?144:0);
+    if (row%2) return wallRects(x,y,mask);
+    std::array<PixelRect,4> result{};
+    const auto q=floorQuarters(mask);
+    for(std::size_t i=0;i<q.size();++i) result[i]={x+q[i].sourceX*24,y+q[i].sourceY*24,24,24};
+    return result;
+}
 }

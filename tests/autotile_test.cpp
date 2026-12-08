@@ -50,5 +50,19 @@ int main(){
     CHECK(a1SourceRects(a1TileBase+2,255,2)[0].x==a1SourceRects(a1TileBase+2,255,0)[0].x);
     CHECK(a1SourceRects(a1TileBase+5,255,2)[0].y-a1SourceRects(a1TileBase+5,255,0)[0].y==96);
     CHECK(a1SourceRects(a1TileBase+5,West,0)[0].x!=a1SourceRects(a1TileBase+5,0,0)[0].x);
+    for (TileId id=a3TileBase;id<a3TileBase+a3TileCount;++id)
+        for(unsigned mask=0;mask<256;++mask)
+            for(const auto& r:a3SourceRects(id,static_cast<std::uint8_t>(mask)))
+                CHECK(r.x>=0 && r.y>=0 && r.x+24<=768 && r.y+24<=384);
+    for (TileId id=a4TileBase;id<a4TileBase+a4TileCount;++id)
+        for(unsigned mask=0;mask<256;++mask)
+            for(const auto& r:a4SourceRects(id,static_cast<std::uint8_t>(mask)))
+                CHECK(r.x>=0 && r.y>=0 && r.x+24<=768 && r.y+24<=720);
+    CHECK(a3SourceRects(a3TileBase,0)[0].x==0);
+    CHECK(a3SourceRects(a3TileBase,West)[0].x==48);
+    CHECK(a3SourceRects(a3TileBase,North)[0].y==48);
+    CHECK(a3SourceRects(a3TileBase,255)[0].x==a3SourceRects(a3TileBase,15)[0].x);
+    CHECK(a4SourceRects(a4TileBase+8,0)[0].y==144);
+    CHECK(a4SourceRects(a4TileBase+40,0)[0].y==624);
     std::cout<<"Autotile masks and source rectangles passed\n";
 }

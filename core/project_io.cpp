@@ -107,6 +107,9 @@ std::string encodeProject(const ProjectDocument& d) {
     for (std::size_t i=0;i<a2SheetSlot;++i) sheets.push_back(toHex(d.sheets[i]));
     if (!d.sheets[a2SheetSlot].empty()) root["a2Tileset"]=toHex(d.sheets[a2SheetSlot]);
     if (!d.sheets[a1SheetSlot].empty()) root["a1Tileset"]=toHex(d.sheets[a1SheetSlot]);
+    if (!d.sheets[a3SheetSlot].empty()) root["a3Tileset"]=toHex(d.sheets[a3SheetSlot]);
+    if (!d.sheets[a4SheetSlot].empty()) root["a4Tileset"]=toHex(d.sheets[a4SheetSlot]);
+    if (!d.sheets[a5SheetSlot].empty()) root["a5Tileset"]=toHex(d.sheets[a5SheetSlot]);
     root["tilesets"]=std::move(sheets);
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
@@ -155,6 +158,9 @@ ProjectDocument decodeProject(std::string_view text) {
     }
     if (root.contains("a2Tileset")) sheets[a2SheetSlot]=fromHex(root.at("a2Tileset").get_ref<const std::string&>());
     if (root.contains("a1Tileset")) sheets[a1SheetSlot]=fromHex(root.at("a1Tileset").get_ref<const std::string&>());
+    if (root.contains("a3Tileset")) sheets[a3SheetSlot]=fromHex(root.at("a3Tileset").get_ref<const std::string&>());
+    if (root.contains("a4Tileset")) sheets[a4SheetSlot]=fromHex(root.at("a4Tileset").get_ref<const std::string&>());
+    if (root.contains("a5Tileset")) sheets[a5SheetSlot]=fromHex(root.at("a5Tileset").get_ref<const std::string&>());
     validateSheets(sheets);
     return {std::move(p),std::move(map),std::move(sheets)};
 }

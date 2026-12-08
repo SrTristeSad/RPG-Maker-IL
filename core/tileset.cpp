@@ -29,6 +29,12 @@ void validateSheets(const TilesetSheets& sheets) {
         const auto size=pngSheetSize(sheet);
         if ((i==a2SheetSlot || i==a1SheetSlot) && (size.width!=768 || size.height!=576))
             throw std::invalid_argument("A1/A2 PNG must be 768 x 576 pixels");
+        if (i==a3SheetSlot && (size.width!=768 || size.height!=384))
+            throw std::invalid_argument("A3 PNG must be 768 x 384 pixels");
+        if (i==a4SheetSlot && (size.width!=768 || size.height!=720))
+            throw std::invalid_argument("A4 PNG must be 768 x 720 pixels");
+        if (i==a5SheetSlot && (size.width!=384 || size.height!=768))
+            throw std::invalid_argument("A5 PNG must be 384 x 768 pixels");
         total+=sheet.size();
     }
 }

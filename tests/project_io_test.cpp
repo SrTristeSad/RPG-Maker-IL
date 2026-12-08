@@ -38,6 +38,16 @@ int main() {
     CHECK(rejects([&]{il::validateSheets(doc.sheets);}));
     doc.sheets[il::a2SheetSlot]=a2;
     doc.sheets[il::a1SheetSlot]=a2;
+    auto sizedHeader=[&](const std::string& size) {
+        auto bytes=header; bytes.replace(16,8,size); return bytes;
+    };
+    doc.sheets[il::a3SheetSlot]=sizedHeader(std::string("\0\0\x03\0\0\0\x01\x80",8));
+    doc.sheets[il::a4SheetSlot]=sizedHeader(std::string("\0\0\x03\0\0\0\x02\xd0",8));
+    doc.sheets[il::a5SheetSlot]=sizedHeader(std::string("\0\0\x01\x80\0\0\x03\0",8));
+    il::validateSheets(doc.sheets);
+    auto wrong=doc.sheets;
+    wrong[il::a4SheetSlot]=header;
+    CHECK(rejects([&]{il::validateSheets(wrong);}));
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);

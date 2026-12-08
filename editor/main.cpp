@@ -122,7 +122,22 @@ public:
             a2buffer.close();
             document_->sheets[il::a2SheetSlot]=std::string(a2png.constData(),static_cast<std::size_t>(a2png.size()));
             document_->sheets[il::a1SheetSlot]=document_->sheets[il::a2SheetSlot];
+            const auto makeSheet=[](int width,int height) {
+                QImage image(width,height,QImage::Format_ARGB32);
+                image.fill(Qt::red);
+                QByteArray data;
+                QBuffer output(&data);
+                if (!output.open(QIODevice::WriteOnly)||!image.save(&output,"PNG"))
+                    throw std::runtime_error("Cannot generate test sheet");
+                return std::string(data.constData(),static_cast<std::size_t>(data.size()));
+            };
+            document_->sheets[il::a3SheetSlot]=makeSheet(768,384);
+            document_->sheets[il::a4SheetSlot]=makeSheet(768,720);
+            document_->sheets[il::a5SheetSlot]=makeSheet(384,768);
             workspace_->setSheets(MapWorkspace::decodeSheets(document_->sheets));
+            if (!edits_->apply({{10,2,il::automaticLayer,il::a3TileBase},
+                {11,2,il::automaticLayer,il::a4TileBase},{12,2,il::automaticLayer,il::a5TileBase}})) return false;
+            if (edits_->grid().tile(12,2,0)!=il::a5TileBase) return false;
             if (!edits_->rectangle(6,2,8,4,il::automaticLayer,il::a1TileBase)) return false;
             if (il::floorMask(edits_->grid(),7,3,0)!=255) return false;
             if (!edits_->rectangle(2,2,4,4,il::automaticLayer,il::a2TileBase)) return false;
@@ -137,7 +152,7 @@ public:
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if (dirty_ || document_->project.title != "Smoke test" ||
-                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase) return false;
+                document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty()) return false;
             try {
                 readDocument(QDir(temp.path()).filePath(QStringLiteral("missing.ilproject")));
                 return false;
@@ -278,7 +293,7 @@ private:
     void importTileset() {
         if (!document_) return;
         bool ok=false;
-        const QStringList slotsList{"B","C","D","E","A2 (Ground)","A1 (Animation)"};
+        const QStringList slotsList{"B","C","D","E","A2 (Ground)","A1 (Animation)","A3 (Buildings)","A4 (Walls)","A5 (Normal)"};
         const auto selected=QInputDialog::getItem(this,"Import Tileset","Tileset tab:",slotsList,0,false,&ok);
         if (!ok) return;
         const int slot=slotsList.indexOf(selected);

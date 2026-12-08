@@ -51,6 +51,13 @@ void drawTile(QPainter& p,const QRect& rect,il::TileId id) {
     p.drawRect(rect.adjusted(0,0,-1,-1));
 }
 bool drawImported(QPainter& p,const QRect& rect,il::TileId id,const MapWorkspace::SheetImages& sheets) {
+    if (il::isA5Tile(id)) {
+        const auto& image=sheets[il::a5SheetSlot];
+        if (image.isNull()) return false;
+        const int k=static_cast<int>(id-il::a5TileBase);
+        p.drawImage(rect,image,QRect((k%8)*48,(k/8)*48,48,48));
+        return true;
+    }
     if (id<il::importedTileBase || id>=il::importedTileBase+4*il::importedTilesPerSheet) return false;
     const auto offset=id-il::importedTileBase;
     const auto& image=sheets[offset/il::importedTilesPerSheet];
@@ -64,11 +71,10 @@ bool drawImported(QPainter& p,const QRect& rect,il::TileId id,const MapWorkspace
     return true;
 }
 bool drawAutotile(QPainter& p,const QRect& dest,il::TileId id,std::uint8_t mask,const MapWorkspace::SheetImages& sheets,std::uint32_t tick=0) {
-    const bool a1=il::isA1Tile(id);
-    if (!a1 && !il::isA2Tile(id)) return false;
-    const auto& image=sheets[a1?il::a1SheetSlot:il::a2SheetSlot];
+    if (!il::isAutotile(id)) return false;
+    const auto& image=sheets[il::isA1Tile(id)?il::a1SheetSlot:il::isA2Tile(id)?il::a2SheetSlot:il::isA3Tile(id)?il::a3SheetSlot:il::a4SheetSlot];
     if (image.isNull()) return false;
-    const auto quarters=a1?il::a1SourceRects(id,mask,tick):il::a2SourceRects(id,mask);
+    const auto quarters=il::isA1Tile(id)?il::a1SourceRects(id,mask,tick):il::isA2Tile(id)?il::a2SourceRects(id,mask):il::isA3Tile(id)?il::a3SourceRects(id,mask):il::a4SourceRects(id,mask);
     const int halfW=dest.width()/2,halfH=dest.height()/2;
     for (int i=0;i<4;++i) {
         const auto& src=quarters[i];
@@ -126,7 +132,7 @@ protected:
                 const auto id=stack[z];
                 p.setOpacity(layer==il::automaticLayer || z==layer ? 1.0 : 0.45);
                 bool drawn=false;
-                if (sheets && (il::isA2Tile(id) || il::isA1Tile(id))) {
+                if (sheets && il::isAutotile(id)) {
                     std::array<il::TileId,8> neighbors{};
                     for (std::size_t i=0;i<neighbors.size();++i) {
                         const int nx=x+il::neighborDx[i],ny=y+il::neighborDy[i];
@@ -327,7 +333,7 @@ void MapWorkspace::setSheets(SheetImages images) {
     canvas_->cancelStroke();
     sheets_=std::move(images);
     for (int t=0;t<5;++t) rebuildPalette(t);
-    pickBrush(!sheets_[il::a1SheetSlot].isNull()?il::a1TileBase:!sheets_[il::a2SheetSlot].isNull()?il::a2TileBase:1);
+    pickBrush(!sheets_[il::a1SheetSlot].isNull()?il::a1TileBase:!sheets_[il::a2SheetSlot].isNull()?il::a2TileBase:!sheets_[il::a3SheetSlot].isNull()?il::a3TileBase:!sheets_[il::a4SheetSlot].isNull()?il::a4TileBase:!sheets_[il::a5SheetSlot].isNull()?il::a5TileBase:1);
     canvas_->update();
 }
 void MapWorkspace::rebuildPalette(int tab) {
@@ -335,10 +341,19 @@ void MapWorkspace::rebuildPalette(int tab) {
     const QSignalBlocker blocker(palette);
     palette->clear();
     const QImage image=tab>0 ? sheets_[tab-1] : sheets_[il::a2SheetSlot];
-    const bool a2=tab==0 && !image.isNull();
-    const bool a1=tab==0 && !sheets_[il::a1SheetSlot].isNull();
-    const int cols=(a1||a2)?8:image.isNull()?4:image.width()/48;
-    const int rows=(a1||a2)?(a1?2:0)+(a2?4:0):image.isNull()?6:image.height()/48;
+    std::vector<il::TileId> ground;
+    if (tab==0) {
+        const auto append=[&](std::size_t slot,il::TileId base,int count) {
+            if (!sheets_[slot].isNull()) for(int i=0;i<count;++i) ground.push_back(base+i);
+        };
+        append(il::a1SheetSlot,il::a1TileBase,il::a1TileCount);
+        append(il::a2SheetSlot,il::a2TileBase,il::a2TileCount);
+        append(il::a3SheetSlot,il::a3TileBase,il::a3TileCount);
+        append(il::a4SheetSlot,il::a4TileBase,il::a4TileCount);
+        append(il::a5SheetSlot,il::a5TileBase,il::a5TileCount);
+    }
+    const int cols=!ground.empty()?8:image.isNull()?4:image.width()/48;
+    const int rows=!ground.empty()?static_cast<int>(ground.size()/8):image.isNull()?6:image.height()/48;
     const int offset=tab>0?1:0;
     palette->setColumnCount(cols);
     palette->setRowCount(rows+offset);
@@ -355,7 +370,7 @@ void MapWorkspace::rebuildPalette(int tab) {
     };
     if (offset) add(0,0,0);
     for (int y=0;y<rows;++y) for (int x=0;x<cols;++x) {
-        const auto id=a1 && y<2?il::a1TileBase+y*8+x:a2?il::a2TileBase+(y-(a1?2:0))*8+x:image.isNull()?static_cast<il::TileId>(tab*24+y*cols+x+1):
+        const auto id=!ground.empty()?ground[y*8+x]:image.isNull()?static_cast<il::TileId>(tab*24+y*cols+x+1):
             il::importedTileBase+(tab-1)*il::importedTilesPerSheet+y*16+x;
         if (image.isNull() && tab==1 && y==0 && x==0) continue; // preserve old placeholder ID mapping
         add(y+offset,x,id);
@@ -378,7 +393,7 @@ void MapWorkspace::paletteSelection(int tab) {
         auto* item=table->currentItem();
         if (item) selectBrush(item->data(Qt::UserRole).toUInt());
     };
-    if (ranges.size()!=1 || (tab>0 && r.topRow()==0)) { single(); return; }
+    if (ranges.size()!=1 || r.rowCount()>16 || r.columnCount()>16 || (tab>0 && r.topRow()==0)) { single(); return; }
     std::vector<il::TileId> ids;
     for (int y=r.topRow();y<=r.bottomRow();++y)
         for (int x=r.leftColumn();x<=r.rightColumn();++x) {
