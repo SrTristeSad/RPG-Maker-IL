@@ -8,7 +8,7 @@ namespace il {
 namespace {
 bool validIndex(int index){return index>=1 && index<=maxGameValues;}
 bool validNumber(int value){return value>=-maxGameNumber && value<=maxGameNumber;}
-bool validTrigger(EventTrigger trigger){return trigger==EventTrigger::Action || trigger==EventTrigger::Touch || trigger==EventTrigger::Autorun;}
+bool validTrigger(EventTrigger trigger){return trigger==EventTrigger::Action || trigger==EventTrigger::Touch || trigger==EventTrigger::Autorun || trigger==EventTrigger::Parallel;}
 bool isIf(CommandKind k){return k==CommandKind::IfSwitch || k==CommandKind::IfVariable || k==CommandKind::IfVariableEqual;}
 }
 std::vector<std::string> choiceOptions(const std::string& text){
@@ -30,6 +30,10 @@ bool GameState::selfSwitch(EventId event,int index) const noexcept {
     const auto it=selfSwitches.find(event);
     return index>=1 && index<=4 && it!=selfSwitches.end() && it->second[index-1];
 }
+bool validRoute(const EventPage& p) noexcept {
+    return p.route.size()<=128 && p.routeInterval>=160 && p.routeInterval<=60000 &&
+        std::all_of(p.route.begin(),p.route.end(),[](char c){return c=='D'||c=='L'||c=='R'||c=='U';});
+}
 void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps) {
     if(events.size()>maxEvents) throw std::invalid_argument("Too many events");
     std::map<MapId,MapInfo> index;
@@ -46,12 +50,14 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
            !locations.emplace(e.map,e.cell.x,e.cell.y).second || e.name.empty() || e.name.size()>256 ||
            e.message.size()>1024 || !validTrigger(e.trigger) || e.pages.size()>maxEventPages)
             throw std::invalid_argument("Invalid event ID, location or content");
+        if(e.pages.empty() && e.trigger==EventTrigger::Parallel && (!e.message.empty() || e.transfer))
+            throw std::invalid_argument("Parallel events cannot show text or transfer");
         if(e.transfer && !validCell(e.transfer->map,e.transfer->cell))
             throw std::invalid_argument("Invalid transfer destination");
         for(const auto& page:e.pages){
             if(!validTrigger(page.trigger) || page.switchId<0 || page.switchId>maxGameValues ||
                page.variableId<0 || page.variableId>maxGameValues || !validNumber(page.variableMin) ||
-               page.commands.size()>maxEventCommands || page.selfSwitch<0 || page.selfSwitch>4)
+               page.commands.size()>maxEventCommands || page.selfSwitch<0 || page.selfSwitch>4 || !validRoute(page))
                 throw std::invalid_argument("Invalid event page");
             totalCommands+=page.commands.size();
             if(totalCommands>65536)throw std::invalid_argument("Project event command limit exceeded");
@@ -60,6 +66,9 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                 if(command.text.size()>1024)throw std::invalid_argument("Event text too long");
                 if(command.target && !validCell(command.target->map,command.target->cell))
                     throw std::invalid_argument("Invalid command transfer");
+                if(page.trigger==EventTrigger::Parallel && (command.kind==CommandKind::Text ||
+                    command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer))
+                    throw std::invalid_argument("Parallel pages cannot show text, choices or transfer");
                 switch(command.kind){
                     case CommandKind::Text:break;
                     case CommandKind::Transfer:if(!command.target)throw std::invalid_argument("Missing transfer");break;
@@ -132,7 +141,7 @@ bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell c,const Game
 void EventSequence::begin(const MapEvent& event) {
     if(active())return;
     if(event.pages.empty())commands_=legacyPage(event).commands;
-    else if(const auto* page=activePage(event,state))commands_=page->commands;
+    else if(const auto* page=activePage(event,gameState()))commands_=page->commands;
     else return;
     event_=event.id;cursor_=0;advance();
 }
@@ -147,7 +156,7 @@ void EventSequence::skipBranch(bool allowElse){
 }
 bool EventSequence::choose(std::size_t index){
     if(index>=choices.size() || !validIndex(choiceVariable_))return false;
-    state.variables[choiceVariable_]=static_cast<int>(index+1);
+    gameState().variables[choiceVariable_]=static_cast<int>(index+1);
     choices.clear();choiceVariable_=0;advance();return true;
 }
 void EventSequence::tick(int elapsedMs){
@@ -160,16 +169,16 @@ void EventSequence::advance(){
         switch(c.kind){
             case CommandKind::Text:message=c.text;break;
             case CommandKind::Transfer:transfer=c.target;break;
-            case CommandKind::Switch:if(validIndex(c.index))state.switches[c.index]=c.value!=0;break;
-            case CommandKind::SetVariable:if(validIndex(c.index))state.variables[c.index]=std::clamp(c.value,-maxGameNumber,maxGameNumber);break;
+            case CommandKind::Switch:if(validIndex(c.index))gameState().switches[c.index]=c.value!=0;break;
+            case CommandKind::SetVariable:if(validIndex(c.index))gameState().variables[c.index]=std::clamp(c.value,-maxGameNumber,maxGameNumber);break;
             case CommandKind::AddVariable:if(validIndex(c.index)){
-                const auto sum=static_cast<long long>(state.variables[c.index])+c.value;
-                state.variables[c.index]=static_cast<int>(std::clamp(sum,-static_cast<long long>(maxGameNumber),static_cast<long long>(maxGameNumber)));
+                const auto sum=static_cast<long long>(gameState().variables[c.index])+c.value;
+                gameState().variables[c.index]=static_cast<int>(std::clamp(sum,-static_cast<long long>(maxGameNumber),static_cast<long long>(maxGameNumber)));
             }break;
-            case CommandKind::SelfSwitch:if(c.index>=1 && c.index<=4)state.selfSwitches[event_][c.index-1]=c.value!=0;break;
-            case CommandKind::IfSwitch:if(!validIndex(c.index) || state.switches[c.index]!=(c.value!=0))skipBranch(true);break;
-            case CommandKind::IfVariable:if(!validIndex(c.index) || state.variables[c.index]<c.value)skipBranch(true);break;
-            case CommandKind::IfVariableEqual:if(!validIndex(c.index) || state.variables[c.index]!=c.value)skipBranch(true);break;
+            case CommandKind::SelfSwitch:if(c.index>=1 && c.index<=4)gameState().selfSwitches[event_][c.index-1]=c.value!=0;break;
+            case CommandKind::IfSwitch:if(!validIndex(c.index) || gameState().switches[c.index]!=(c.value!=0))skipBranch(true);break;
+            case CommandKind::IfVariable:if(!validIndex(c.index) || gameState().variables[c.index]<c.value)skipBranch(true);break;
+            case CommandKind::IfVariableEqual:if(!validIndex(c.index) || gameState().variables[c.index]!=c.value)skipBranch(true);break;
             case CommandKind::Else:skipBranch(false);break;
             case CommandKind::End:break;
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;

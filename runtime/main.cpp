@@ -6,6 +6,7 @@
 #include "autotile.hpp"
 #include "map_edit.hpp"
 #include "player.hpp"
+#include "event_scheduler.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -95,7 +96,7 @@ void drawTile(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,int x,int
     // Diagnostic color for unavailable graphics; no proprietary assets.
     solid(r,dest,static_cast<Uint8>(70+(id*47u)%130),static_cast<Uint8>(70+(id*79u)%130),static_cast<Uint8>(70+(id*23u)%130));
 }
-void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence) {
+void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes) {
     auto camera=player?il::followCamera(player->visualX(),player->visualY(),map.width(),map.height(),tileSize,viewW,viewH):il::Camera{0,0};
     camera.x=std::floor(camera.x);camera.y=std::floor(camera.y);
     require(SDL_SetRenderDrawColor(r,24,28,32,255));require(SDL_RenderClear(r));
@@ -117,6 +118,8 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
         if(pass==0)for(const auto& e:events)if(e.map==mapId && il::eventSolid(e,sequence.state)){
             const float x=e.cell.x*48-camera.x,y=e.cell.y*48-camera.y;
             solid(r,{x+12,y+16,24,28},80,145,180);solid(r,{x+15,y+3,18,18},220,184,145);
+            const auto dir=routes.facing(e.id);
+            if(dir!=il::Direction::Up)solid(r,{x+(dir==il::Direction::Left?17:dir==il::Direction::Right?28:22),y+10,3,3},40,40,40);
         }
         if(pass==0 && player){
             const float x=player->visualX()*48-camera.x,y=player->visualY()*48-camera.y;
@@ -234,6 +237,8 @@ int main(int argc,char** argv){
             player.emplace(cell);
         } else if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
         il::EventSequence sequence;
+        il::ParallelEvents parallel(sequence.state);
+        il::NpcRoutes routes;
         if(smoke){
             if(!player || !player->step(*map,document.properties,il::Direction::Right))return 5;
             player->update(1.0f);
@@ -278,13 +283,17 @@ int main(int argc,char** argv){
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && (event.key.key==SDLK_RETURN || event.key.key==SDLK_SPACE || event.key.key==SDLK_Z))action=true;
             }
             const auto now=SDL_GetTicks();
+            const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
+            parallel.tick(document.events,mapId,elapsed);
+            routes.tick(document.events,mapId,*map,document.properties,sequence.state,
+                        player?std::optional<il::Cell>{player->cell()}:std::nullopt,elapsed,sequence.active() || (player && player->moving()));
             if(player){
                 const bool wasMoving=player->moving();
                 player->update(std::min(0.1f,static_cast<float>(now-last)/1000.f));
                 if(wasMoving && !player->moving()){
                     if(const auto* e=il::eventAt(document.events,mapId,player->cell());e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
                 }
-                sequence.tick(static_cast<int>(std::min<Uint64>(now-last,100)));
+                sequence.tick(elapsed);
                 if(!sequence.active() && !player->moving()){
                     for(const auto& e:document.events)if(e.map==mapId && il::eventTriggered(e,sequence.state,il::EventTrigger::Autorun)){
                         sequence.begin(e);break;
@@ -313,7 +322,7 @@ int main(int argc,char** argv){
                 }
             }
             last=now;
-            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence);
+            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence,routes);
             if(!smoke)SDL_Delay(16);
         }while(running && !smoke);
         return 0;

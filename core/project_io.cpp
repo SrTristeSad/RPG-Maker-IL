@@ -187,7 +187,7 @@ std::string encodeProject(const ProjectDocument& d) {
                     commands.push_back(std::move(item));
                 }
                 pages.push_back(Json{{"trigger",static_cast<int>(page.trigger)},{"solid",page.solid},{"switch",page.switchId},
-                    {"variable",page.variableId},{"minimum",page.variableMin},{"selfSwitch",page.selfSwitch},{"commands",std::move(commands)}});
+                    {"variable",page.variableId},{"minimum",page.variableMin},{"selfSwitch",page.selfSwitch},{"route",page.route},{"routeInterval",page.routeInterval},{"repeatRoute",page.repeatRoute},{"skipBlocked",page.skipBlocked},{"commands",std::move(commands)}});
             }
             record["pages"]=std::move(pages);
         }
@@ -284,7 +284,7 @@ ProjectDocument decodeProject(std::string_view text) {
                 static_cast<MapId>(integer(record.at("map"),maxMapId)),
                 {static_cast<int>(integer(record.at("x"),MapGrid::maxDimension-1)),static_cast<int>(integer(record.at("y"),MapGrid::maxDimension-1))},
                 record.at("name").get<std::string>(),
-                static_cast<EventTrigger>(integer(record.at("trigger"),2)),
+                static_cast<EventTrigger>(integer(record.at("trigger"),3)),
                 record.at("solid").get<bool>(),record.at("message").get<std::string>(),{}};
             if(record.contains("transfer")){
                 const auto& tr=record.at("transfer");
@@ -304,11 +304,15 @@ ProjectDocument decodeProject(std::string_view text) {
                 if(!pages.is_array() || pages.empty() || pages.size()>maxEventPages)throw std::invalid_argument("Invalid event pages");
                 for(const auto& p:pages){
                     EventPage page;
-                    page.trigger=static_cast<EventTrigger>(integer(p.at("trigger"),2));page.solid=p.at("solid").get<bool>();
+                    page.trigger=static_cast<EventTrigger>(integer(p.at("trigger"),3));page.solid=p.at("solid").get<bool>();
                     page.switchId=static_cast<int>(integer(p.at("switch"),maxGameValues));
                     page.variableId=static_cast<int>(integer(p.at("variable"),maxGameValues));
                     page.variableMin=signedNumber(p.at("minimum"));
                     if(p.contains("selfSwitch"))page.selfSwitch=static_cast<int>(integer(p.at("selfSwitch"),4));
+                    if(p.contains("route"))page.route=p.at("route").get<std::string>();
+                    if(p.contains("routeInterval"))page.routeInterval=static_cast<int>(integer(p.at("routeInterval"),60000));
+                    if(p.contains("repeatRoute"))page.repeatRoute=p.at("repeatRoute").get<bool>();
+                    if(p.contains("skipBlocked"))page.skipBlocked=p.at("skipBlocked").get<bool>();
                     const auto& commands=p.at("commands");
                     if(!commands.is_array() || commands.size()>maxEventCommands)throw std::invalid_argument("Invalid event commands");
                     for(const auto& c:commands){

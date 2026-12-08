@@ -77,7 +77,7 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     auto staged=page;
     QDialog dialog(parent);dialog.setWindowTitle("Event Page");dialog.resize(640,500);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* trigger=new QComboBox;trigger->addItems({"Action Button","Player Touch","Autorun"});trigger->setCurrentIndex(static_cast<int>(page.trigger));
+    auto* trigger=new QComboBox;trigger->addItems({"Action Button","Player Touch","Autorun","Parallel"});trigger->setCurrentIndex(static_cast<int>(page.trigger));
     auto* solid=new QCheckBox("Block movement");solid->setChecked(page.solid);
     auto* local=new QComboBox;local->addItems({"None","A","B","C","D"});local->setCurrentIndex(page.selfSwitch);
     auto* sw=new QSpinBox;auto* var=new QSpinBox;auto* minimum=new QSpinBox;
@@ -85,6 +85,13 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     sw->setValue(page.switchId);var->setValue(page.variableId);minimum->setValue(page.variableMin);
     form->addRow("Trigger",trigger);form->addRow("Collision",solid);form->addRow("Switch ON (0=none)",sw);
     form->addRow("Self Switch ON",local);form->addRow("Variable ID (0=none)",var);form->addRow("Variable >= ",minimum);
+    auto* route=new QLineEdit(str(page.route));route->setMaxLength(128);
+    route->setPlaceholderText("Example: RRDDLLUU (D/L/R/U)");
+    auto* interval=new QSpinBox;interval->setRange(160,60000);interval->setValue(page.routeInterval);
+    auto* repeat=new QCheckBox("Repeat");repeat->setChecked(page.repeatRoute);
+    auto* skip=new QCheckBox("Skip blocked step");skip->setChecked(page.skipBlocked);
+    form->addRow("Movement route",route);form->addRow("Interval (ms)",interval);
+    form->addRow("Route repeat",repeat);form->addRow("Obstacles",skip);
     auto* list=new QListWidget;layout->addWidget(list,1);
     auto* row=new QHBoxLayout;layout->addLayout(row);
     auto* add=new QPushButton("Add");auto* edit=new QPushButton("Edit");auto* remove=new QPushButton("Delete");
@@ -104,6 +111,8 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;
     staged.trigger=static_cast<il::EventTrigger>(trigger->currentIndex());staged.solid=solid->isChecked();
+    staged.route=route->text().trimmed().toUpper().toUtf8().toStdString();
+    staged.routeInterval=interval->value();staged.repeatRoute=repeat->isChecked();staged.skipBlocked=skip->isChecked();
     staged.selfSwitch=local->currentIndex();staged.switchId=sw->value();staged.variableId=var->value();staged.variableMin=minimum->value();
     page=std::move(staged);return true;
 }

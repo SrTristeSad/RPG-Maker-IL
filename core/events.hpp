@@ -7,7 +7,7 @@
 #include <optional>
 namespace il {
 using EventId=std::uint32_t;
-enum class EventTrigger { Action, Touch, Autorun };
+enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
@@ -24,6 +24,9 @@ struct EventPage {
     int switchId=0,variableId=0,variableMin=0; // zero disables condition
     std::vector<EventCommand> commands{};
     int selfSwitch=0; // 1-4 = A-D; zero disables condition
+    std::string route{}; // D,L,R,U in order
+    int routeInterval=350;
+    bool repeatRoute=true,skipBlocked=false;
 };
 struct GameState {
     std::array<bool,maxGameValues+1> switches{};
@@ -44,6 +47,7 @@ struct MapEvent {
 };
 constexpr std::size_t maxEvents=4096;
 void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInfo>& maps);
+bool validRoute(const EventPage& page) noexcept;
 std::vector<std::string> choiceOptions(const std::string& text);
 EventPage legacyPage(const MapEvent& event);
 const EventPage* activePage(const MapEvent& event,const GameState& state) noexcept;
@@ -56,6 +60,7 @@ const MapEvent* eventAt(const std::vector<MapEvent>& events,MapId map,Cell cell)
 const MapEvent* actionEvent(const std::vector<MapEvent>& events,MapId map,Cell cell,Direction direction,const GameState& state=GameState{}) noexcept;
 bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell cell,const GameState& state=GameState{}) noexcept;
 struct EventSequence {
+    explicit EventSequence(GameState* shared=nullptr):shared_(shared){}
     GameState state;
     std::string message;
     std::optional<PlayerStart> transfer;
@@ -69,6 +74,8 @@ struct EventSequence {
     void dismissMessage() {message.clear();advance();}
     std::optional<PlayerStart> takeTransfer();
 private:
+    GameState* shared_=nullptr;
+    GameState& gameState() noexcept {return shared_?*shared_:state;}
     std::vector<EventCommand> commands_;
     std::size_t cursor_=0;
     EventId event_=0;
