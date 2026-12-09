@@ -219,5 +219,43 @@ int main(){
     scoped[0].commands={{CommandKind::JumpLabel,"outside"}};
     flow.pages[0].commands={{CommandKind::Label,"outside"},{CommandKind::CallCommon,"",{},1}};
     rejected=false;try{validateEvents({flow},maps,scoped);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    auto variable=[](int id,int op,OperandSource source,int rhs,int upper=0,int last=0,CommandKind kind=CommandKind::ControlVariables){
+        EventCommand c;c.kind=kind;c.index=id;c.variable={op,source,rhs,upper,last};return c;
+    };
+    MapEvent mathEvent{92,1,{0,0},"Variable math"};EventPage mathPage;mathPage.trigger=EventTrigger::Parallel;
+    mathPage.commands={variable(1,0,OperandSource::Constant,10,0,3),
+        variable(1,1,OperandSource::Variable,1,0,3), // same original operand for all three
+        variable(1,2,OperandSource::Constant,7),variable(1,3,OperandSource::Constant,-3),
+        variable(1,4,OperandSource::Constant,4),variable(1,5,OperandSource::Constant,3),
+        variable(4,0,OperandSource::Constant,maxGameNumber),variable(4,3,OperandSource::Constant,maxGameNumber),
+        variable(5,0,OperandSource::Constant,-maxGameNumber),variable(5,3,OperandSource::Constant,maxGameNumber),
+        variable(2,4,OperandSource::Constant,0),variable(3,5,OperandSource::Constant,0),
+        variable(6,0,OperandSource::Random,-5,5,30),
+        variable(31,0,OperandSource::Random,42,42)};
+    mathEvent.pages={mathPage};validateEvents({mathEvent},maps);EventSequence math;math.begin(mathEvent);
+    CHECK(!math.active()&&math.state.variables[1]==0&&math.state.variables[2]==0&&math.state.variables[3]==0);
+    CHECK(math.state.variables[4]==maxGameNumber&&math.state.variables[5]==-maxGameNumber&&math.state.variables[31]==42);
+    for(int i=6;i<=30;++i)CHECK(math.state.variables[i]>=-5&&math.state.variables[i]<=5);
+    mathEvent.pages[0].commands={variable(1,0,OperandSource::Constant,5),variable(2,0,OperandSource::Constant,7)};
+    const bool expected[]={false,false,true,false,true,true};
+    for(int op=0;op<6;++op){
+        auto& commands=mathEvent.pages[0].commands;
+        commands.push_back(variable(1,op,OperandSource::Variable,2,0,0,CommandKind::IfCompare));
+        commands.push_back({CommandKind::SetVariable,"",{},40+op,1});
+        commands.push_back({CommandKind::Else});
+        commands.push_back({CommandKind::SetVariable,"",{},40+op,2});
+        commands.push_back({CommandKind::End});
+    }
+    validateEvents({mathEvent},maps);math.begin(mathEvent);
+    for(int op=0;op<6;++op)CHECK(math.state.variables[40+op]==(expected[op]?1:2));
+    // Invalid IDs, reversed ranges, unsupported operands and operation numbers.
+    for(const auto& command:std::vector<EventCommand>{
+        variable(0,0,OperandSource::Constant,0),variable(5,0,OperandSource::Constant,0,0,4),
+        variable(1,0,OperandSource::Variable,0),variable(1,0,OperandSource::Random,10,2),
+        variable(1,6,OperandSource::Constant,0),variable(1,0,OperandSource::Random,1,2,0,CommandKind::IfCompare)}){
+        mathEvent.pages[0].commands={command};
+        if(command.kind==CommandKind::IfCompare)mathEvent.pages[0].commands.push_back({CommandKind::End});
+        rejected=false;try{validateEvents({mathEvent},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    }
     std::cout<<"Event tests passed\n";
 }

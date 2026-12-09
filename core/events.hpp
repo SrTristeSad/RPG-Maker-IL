@@ -12,13 +12,22 @@
 #include <string>
 #include <vector>
 #include <optional>
+#include <random>
 namespace il {
 using EventId=std::uint32_t;
 enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers, InputNumber, NameInput, SelectItem, Loop, BreakLoop, RepeatAbove, ExitEvent, Label, JumpLabel };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers, InputNumber, NameInput, SelectItem, Loop, BreakLoop, RepeatAbove, ExitEvent, Label, JumpLabel, ControlVariables, IfCompare };
+enum class OperandSource { Constant, Variable, Random };
+enum class VariableOperation { Set, Add, Subtract, Multiply, Divide, Modulo };
+enum class VariableComparison { Equal, GreaterEqual, LessEqual, Greater, Less, NotEqual };
+struct VariableOptions {
+    int operation=0; // VariableOperation or VariableComparison according to command kind
+    OperandSource source=OperandSource::Constant;
+    int operand=0,upper=0,last=0; // last=0 means a single destination; upper is inclusive random maximum
+};
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -30,6 +39,7 @@ struct EventCommand {
     int routeMotionMs=160;
     int effectMs=800;
     DialogueOptions dialogue{};
+    VariableOptions variable{};
 };
 struct CommonEvent {
     int id;
@@ -144,5 +154,6 @@ private:
     EventId event_=0;
     int choiceVariable_=0;
     std::vector<std::size_t> flowTargets_;
+    std::optional<std::mt19937> random_; // created lazily only for random variable commands
 };
 }

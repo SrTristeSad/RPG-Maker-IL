@@ -186,6 +186,10 @@ std::string encodeProject(const ProjectDocument& d) {
                 for(const auto& command:page.commands){
                     Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare){
+                        const auto& v=command.variable;
+                        item["variable"]=Json::array({v.operation,static_cast<int>(v.source),v.operand,v.upper,v.last});
+                    }
                     if(command.kind==CommandKind::Text){const auto& o=command.dialogue;item["dialogue"]=Json{{"speaker",o.speaker},{"portrait",o.portrait},{"position",o.position},{"background",o.background},{"speed",o.speed},{"color",o.color}};}
                     if(command.kind==CommandKind::SetMoveRoute)item["routeMotionMs"]=command.routeMotionMs;
                     if(command.kind>=CommandKind::ScrollMap && command.kind<=CommandKind::ShowAnimation)item["effectMs"]=command.effectMs;
@@ -212,6 +216,10 @@ std::string encodeProject(const ProjectDocument& d) {
         for(const auto& command:e.commands){
             Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare){
+                        const auto& v=command.variable;
+                        item["variable"]=Json::array({v.operation,static_cast<int>(v.source),v.operand,v.upper,v.last});
+                    }
                     if(command.kind==CommandKind::Text){const auto& o=command.dialogue;item["dialogue"]=Json{{"speaker",o.speaker},{"portrait",o.portrait},{"position",o.position},{"background",o.background},{"speed",o.speed},{"color",o.color}};}
                     if(command.kind==CommandKind::SetMoveRoute)item["routeMotionMs"]=command.routeMotionMs;
                     if(command.kind>=CommandKind::ScrollMap && command.kind<=CommandKind::ShowAnimation)item["effectMs"]=command.effectMs;
@@ -385,9 +393,16 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),static_cast<int>(CommandKind::JumpLabel)));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),static_cast<int>(CommandKind::IfCompare)));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
+            if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare){
+                const auto& v=c.at("variable");
+                if(!v.is_array()||v.size()!=5)throw std::invalid_argument("Invalid variable options");
+                command.variable={static_cast<int>(integer(v.at(0),5)),
+                    static_cast<OperandSource>(integer(v.at(1),2)),signedNumber(v.at(2)),signedNumber(v.at(3)),
+                    static_cast<int>(integer(v.at(4),maxGameValues))};
+            }
             if(c.contains("dialogue")){
                 const auto& o=c.at("dialogue");command.dialogue={o.at("speaker").get<std::string>(),
                     static_cast<int>(integer(o.at("portrait"),999)),static_cast<int>(integer(o.at("position"),2)),static_cast<int>(integer(o.at("background"),2)),

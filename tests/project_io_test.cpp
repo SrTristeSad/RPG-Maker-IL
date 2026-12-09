@@ -70,6 +70,13 @@ int main() {
     doc.events[0].pages.push_back(page);
     doc.commonEvents.push_back({1,"Shared",{{il::CommandKind::AddVariable,"",{},3,2}}});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::CallCommon,"",{},1});
+    il::EventCommand variable;variable.kind=il::CommandKind::ControlVariables;variable.index=4;
+    variable.variable={3,il::OperandSource::Random,-20,30,7};
+    doc.events[0].pages[0].commands.push_back(variable);
+    il::EventCommand comparison;comparison.kind=il::CommandKind::IfCompare;comparison.index=4;
+    comparison.variable={5,il::OperandSource::Variable,7,0,0};
+    doc.events[0].pages[0].commands.push_back(comparison);
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::End});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::Loop});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::BreakLoop});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::RepeatAbove});
@@ -110,6 +117,9 @@ int main() {
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     const auto& loopCommands=decoded.events[0].pages[0].commands;
+    const auto& math=loopCommands[6];const auto& compare=loopCommands[7];
+    CHECK(math.kind==il::CommandKind::ControlVariables&&math.index==4&&math.variable.operation==3&&math.variable.source==il::OperandSource::Random&&math.variable.operand==-20&&math.variable.upper==30&&math.variable.last==7);
+    CHECK(compare.kind==il::CommandKind::IfCompare&&compare.variable.operation==5&&compare.variable.source==il::OperandSource::Variable&&compare.variable.operand==7);
     CHECK(loopCommands[loopCommands.size()-6].kind==il::CommandKind::Loop);
     CHECK(loopCommands[loopCommands.size()-5].kind==il::CommandKind::BreakLoop);
     CHECK(loopCommands[loopCommands.size()-4].kind==il::CommandKind::RepeatAbove);

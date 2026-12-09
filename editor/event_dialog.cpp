@@ -24,6 +24,15 @@
 #include <QStringList>
 namespace {
 QString str(const std::string& s){return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size()));}
+QString variableLabel(const il::EventCommand& c){
+    const auto& v=c.variable;
+    const bool compare=c.kind==il::CommandKind::IfCompare;
+    const QStringList operations=compare?QStringList{"=",">=","<=",">","<","!="}:QStringList{"=","+=","-=","*=","/=","%="};
+    const auto lhs=v.last>c.index?QStringLiteral("Variables %1-%2").arg(c.index).arg(v.last):QStringLiteral("Variable %1").arg(c.index);
+    const auto rhs=v.source==il::OperandSource::Variable?QStringLiteral("Variable %1").arg(v.operand):
+        v.source==il::OperandSource::Random?QStringLiteral("Random(%1, %2)").arg(v.operand).arg(v.upper):QString::number(v.operand);
+    return (compare?QStringLiteral("IF "):QString())+lhs+" "+operations.value(v.operation,"?")+" "+rhs;
+}
 QString commandLabel(const il::EventCommand& c){
     switch(c.kind){
         case il::CommandKind::Text:return "Show Text: "+(c.dialogue.speaker.empty()?QString():str(c.dialogue.speaker)+": ")+str(c.text).left(64);
@@ -74,6 +83,7 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::ExitEvent:return "Exit Event Processing";
         case il::CommandKind::Label:return "Label: "+str(c.text);
         case il::CommandKind::JumpLabel:return "Jump to Label: "+str(c.text);
+        case il::CommandKind::ControlVariables:case il::CommandKind::IfCompare:return variableLabel(c);
         case il::CommandKind::Wait:return QStringLiteral("Wait %1 ms").arg(c.value);
         case il::CommandKind::Choice:return QStringLiteral("Show Choices -> Variable %1").arg(c.index);
     }
@@ -236,10 +246,52 @@ bool editDialogue(QWidget* parent,il::EventCommand& c){
     c.dialogue={speaker->text().toUtf8().toStdString(),portrait->value(),position->currentIndex(),background->currentIndex(),speed->value(),color->currentIndex()};
     return true;
 }
+bool editVariableOptions(QWidget* parent,il::EventCommand& c){
+    const bool compare=c.kind==il::CommandKind::IfCompare;
+    const auto& v=c.variable;
+    QDialog dialog(parent);dialog.setWindowTitle(compare?"Conditional Branch: Variable":"Control Variables");
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* first=new QSpinBox;first->setRange(1,il::maxGameValues);first->setValue(c.index);
+    auto* last=new QSpinBox;last->setRange(1,il::maxGameValues);last->setValue(v.last?v.last:c.index);
+    auto* op=new QComboBox;op->addItems(compare?QStringList{"Equal","Greater or equal","Less or equal","Greater","Less","Not equal"}:
+        QStringList{"Set","Add","Subtract","Multiply","Divide","Modulo"});op->setCurrentIndex(v.operation);
+    auto* source=new QComboBox;source->addItems({"Constant","Variable"});if(!compare)source->addItem("Random range");
+    source->setCurrentIndex(static_cast<int>(v.source));
+    auto* operand=new QSpinBox;auto* upper=new QSpinBox;
+    operand->setRange(-il::maxGameNumber,il::maxGameNumber);operand->setValue(v.operand);
+    upper->setRange(-il::maxGameNumber,il::maxGameNumber);upper->setValue(v.upper);
+    form->addRow(compare?"Variable ID":"First variable ID",first);
+    if(!compare)form->addRow("Last variable ID",last);else last->hide();
+    form->addRow("Operation",op);form->addRow("Operand source",source);
+    auto* operandLabel=new QLabel("Value");form->addRow(operandLabel,operand);
+    auto* upperLabel=new QLabel("Maximum (inclusive)");form->addRow(upperLabel,upper);
+    auto update=[&]{
+        const bool variable=source->currentIndex()==1,random=source->currentIndex()==2;
+        operand->setRange(variable?1:-il::maxGameNumber,variable?il::maxGameValues:il::maxGameNumber);
+        operandLabel->setText(variable?"Source variable ID":random?"Minimum (inclusive)":"Value");
+        upper->setEnabled(random);upperLabel->setEnabled(random);
+        last->setMinimum(first->value());
+    };
+    QObject::connect(source,&QComboBox::currentIndexChanged,&dialog,[&](int){update();});
+    QObject::connect(first,qOverload<int>(&QSpinBox::valueChanged),&dialog,[&](int){last->setMinimum(first->value());});
+    update();
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        if(source->currentIndex()==2&&operand->value()>upper->value()){
+            QMessageBox::warning(&dialog,"Invalid random range","The minimum must not exceed the maximum.");return;
+        }
+        dialog.accept();
+    });
+    if(dialog.exec()!=QDialog::Accepted)return false;
+    c.index=first->value();c.variable={op->currentIndex(),static_cast<il::OperandSource>(source->currentIndex()),
+        operand->value(),source->currentIndex()==2?upper->value():0,compare||last->value()==first->value()?0:last->value()};
+    return true;
+}
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item","Loop","Break Loop","Repeat Above","Exit Event Processing","Label","Jump to Label"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item","Loop","Break Loop","Repeat Above","Exit Event Processing","Label","Jump to Label","Control Variables","Conditional Branch: Variable"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -292,6 +344,12 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    if(kind->currentIndex()>=static_cast<int>(il::CommandKind::ControlVariables)){
+        il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
+        if(c.kind==next.kind)next=c;
+        if(!editVariableOptions(parent,next))return false;
+        c=std::move(next);return true;
+    }
     if(kind->currentIndex()>=static_cast<int>(il::CommandKind::Loop)){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
         if(next.kind==il::CommandKind::Label||next.kind==il::CommandKind::JumpLabel){

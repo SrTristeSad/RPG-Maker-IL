@@ -10,7 +10,42 @@ namespace {
 bool validIndex(int index){return index>=1 && index<=maxGameValues;}
 bool validNumber(int value){return value>=-maxGameNumber && value<=maxGameNumber;}
 bool validTrigger(EventTrigger trigger){return trigger==EventTrigger::Action || trigger==EventTrigger::Touch || trigger==EventTrigger::Autorun || trigger==EventTrigger::Parallel;}
-bool isIf(CommandKind k){return k==CommandKind::IfSwitch || k==CommandKind::IfVariable || k==CommandKind::IfVariableEqual;}
+bool isIf(CommandKind k){return k==CommandKind::IfSwitch || k==CommandKind::IfVariable || k==CommandKind::IfVariableEqual || k==CommandKind::IfCompare;}
+bool validVariableOptions(const EventCommand& c){
+    const auto& v=c.variable;
+    const bool compare=c.kind==CommandKind::IfCompare;
+    if(!validIndex(c.index)||v.operation<0||v.operation>5||
+       (compare?v.last!=0:(v.last!=0&&(!validIndex(v.last)||v.last<c.index))))return false;
+    switch(v.source){
+        case OperandSource::Constant:return validNumber(v.operand);
+        case OperandSource::Variable:return validIndex(v.operand);
+        case OperandSource::Random:return !compare&&validNumber(v.operand)&&validNumber(v.upper)&&v.operand<=v.upper;
+    }
+    return false;
+}
+int applyVariable(int lhs,int rhs,int operation){
+    long long result=lhs;
+    switch(static_cast<VariableOperation>(operation)){
+        case VariableOperation::Set:result=rhs;break;
+        case VariableOperation::Add:result+=rhs;break;
+        case VariableOperation::Subtract:result-=rhs;break;
+        case VariableOperation::Multiply:result*=rhs;break;
+        case VariableOperation::Divide:result=rhs?result/rhs:0;break;
+        case VariableOperation::Modulo:result=rhs?result%rhs:0;break;
+    }
+    return static_cast<int>(std::clamp(result,-static_cast<long long>(maxGameNumber),static_cast<long long>(maxGameNumber)));
+}
+bool compareVariable(int lhs,int rhs,int operation){
+    switch(static_cast<VariableComparison>(operation)){
+        case VariableComparison::Equal:return lhs==rhs;
+        case VariableComparison::GreaterEqual:return lhs>=rhs;
+        case VariableComparison::LessEqual:return lhs<=rhs;
+        case VariableComparison::Greater:return lhs>rhs;
+        case VariableComparison::Less:return lhs<rhs;
+        case VariableComparison::NotEqual:return lhs!=rhs;
+    }
+    return false;
+}
 // Precompute structured branch/loop and label targets within a single command list.
 std::vector<std::size_t> flowTargets(const std::vector<EventCommand>& commands){
     const auto n=commands.size();
@@ -190,6 +225,8 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::IfSwitch:case CommandKind::Switch:if(!validIndex(command.index) || (command.value!=0 && command.value!=1))throw std::invalid_argument("Invalid switch");break;
                     case CommandKind::IfVariable:case CommandKind::IfVariableEqual:case CommandKind::SetVariable:case CommandKind::AddVariable:
                         if(!validIndex(command.index) || !validNumber(command.value))throw std::invalid_argument("Invalid variable");break;
+                    case CommandKind::ControlVariables:case CommandKind::IfCompare:
+                        if(!validVariableOptions(command))throw std::invalid_argument("Invalid variable operation");break;
                     case CommandKind::SelfSwitch:if(command.index<1 || command.index>4 || (command.value!=0 && command.value!=1))throw std::invalid_argument("Invalid self switch");break;
                     case CommandKind::Wait:if(command.value<1 || command.value>60000)throw std::invalid_argument("Wait must be 1-60000 ms");break;
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
@@ -365,6 +402,27 @@ void EventSequence::advance(){
                 const auto sum=static_cast<long long>(gameState().variables[c.index])+c.value;
                 gameState().variables[c.index]=static_cast<int>(std::clamp(sum,-static_cast<long long>(maxGameNumber),static_cast<long long>(maxGameNumber)));
             }break;
+            case CommandKind::ControlVariables:case CommandKind::IfCompare:{
+                if(!validVariableOptions(c)){
+                    cursor_=commands_.size();break;
+                }
+                auto& vars=gameState().variables;
+                const auto& v=c.variable;
+                // Read the source once, before changing any overlapping destination.
+                const int operand=v.source==OperandSource::Variable?vars[v.operand]:v.operand;
+                if(c.kind==CommandKind::IfCompare){
+                    if(!compareVariable(vars[c.index],operand,v.operation))cursor_=flowTargets_[at];
+                }else{
+                    const int last=v.last?v.last:c.index;
+                    if(v.source==OperandSource::Random&&!random_)random_.emplace(std::random_device{}());
+                    for(int id=c.index;id<=last;++id){
+                        const int rhs=v.source==OperandSource::Random?
+                            std::uniform_int_distribution<int>(v.operand,v.upper)(*random_):operand;
+                        vars[id]=applyVariable(vars[id],rhs,v.operation);
+                    }
+                }
+                break;
+            }
             case CommandKind::SelfSwitch:if(c.index>=1 && c.index<=4)gameState().selfSwitches[event_][c.index-1]=c.value!=0;break;
             case CommandKind::IfSwitch:if(!validIndex(c.index) || gameState().switches[c.index]!=(c.value!=0))cursor_=flowTargets_[at];break;
             case CommandKind::IfVariable:if(!validIndex(c.index) || gameState().variables[c.index]<c.value)cursor_=flowTargets_[at];break;
