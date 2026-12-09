@@ -674,6 +674,8 @@ int main(int argc,char** argv){
         const auto startingActors=il::initialParty(document);
         auto party=il::createParty(document.database,startingActors);
         party.changeGold(document.database.system.startingGold);
+        sequence.dataReader=[&](const il::GameDataQuery& query){return il::readPartyData(document.database,party,query);};
+        parallel.dataReader=sequence.dataReader;
         sequence.rewardHandler=[&](const il::EventCommand& command){
             switch(command.kind){
                 case il::CommandKind::ChangePartyMember:return party.changeMember(document.database,static_cast<il::RecordId>(command.index),command.value!=0);

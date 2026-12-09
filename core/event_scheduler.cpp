@@ -15,6 +15,7 @@ void ParallelEvents::tick(const std::vector<MapEvent>& events,MapId map,int elap
         if(it!=running_.end() && it->second.page!=page){running_.erase(it);it=running_.end();}
         if(it==running_.end())it=running_.try_emplace(e.id,page,state_,common_).first;
         auto& seq=it->second.sequence;
+        seq.dataReader=dataReader;
         if(seq.active())seq.tick(std::clamp(elapsedMs,0,1000));
         else seq.begin(e);
     }

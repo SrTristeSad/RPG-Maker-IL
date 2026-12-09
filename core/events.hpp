@@ -19,7 +19,7 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers, InputNumber, NameInput, SelectItem, Loop, BreakLoop, RepeatAbove, ExitEvent, Label, JumpLabel, ControlVariables, IfCompare };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers, InputNumber, NameInput, SelectItem, Loop, BreakLoop, RepeatAbove, ExitEvent, Label, JumpLabel, ControlVariables, IfCompare, IfGameData, ReadGameData };
 enum class OperandSource { Constant, Variable, Random };
 enum class VariableOperation { Set, Add, Subtract, Multiply, Divide, Modulo };
 enum class VariableComparison { Equal, GreaterEqual, LessEqual, Greater, Less, NotEqual };
@@ -28,6 +28,16 @@ struct VariableOptions {
     OperandSource source=OperandSource::Constant;
     int operand=0,upper=0,last=0; // last=0 means a single destination; upper is inclusive random maximum
 };
+enum class GameDataKind { Gold, ItemCount, WeaponCount, ArmorCount, PartySize, PartyMember,
+    ActorLevel, ActorHP, ActorMP, ActorTP, ActorState, ActorWeapon, ActorArmor, ActorParameter, ActorExp };
+struct GameDataQuery {
+    GameDataKind kind=GameDataKind::Gold;
+    int id=0,detail=0;
+    bool includeEquipped=false;
+};
+using GameDataReader=std::function<std::optional<int>(const GameDataQuery&)>;
+bool validGameDataQuery(const GameDataQuery&) noexcept;
+std::optional<int> readPartyData(const Database&,const Party&,const GameDataQuery&);
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -40,6 +50,7 @@ struct EventCommand {
     int effectMs=800;
     DialogueOptions dialogue{};
     VariableOptions variable{};
+    GameDataQuery gameData{};
 };
 struct CommonEvent {
     int id;
@@ -112,6 +123,7 @@ struct EventSequence {
     explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}
     GameState state;
     std::function<bool(const EventCommand&)> rewardHandler;
+    GameDataReader dataReader;
     std::function<void(const EventCommand&)> audioHandler;
     std::function<void(const EventCommand&)> screenHandler;
     std::function<void(const EventCommand&)> pictureHandler;

@@ -186,7 +186,11 @@ std::string encodeProject(const ProjectDocument& d) {
                 for(const auto& command:page.commands){
                     Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
-                    if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare){
+                    if(command.kind==CommandKind::IfGameData||command.kind==CommandKind::ReadGameData){
+                        const auto& q=command.gameData;
+                        item["gameData"]=Json::array({static_cast<int>(q.kind),q.id,q.detail,q.includeEquipped});
+                    }
+                    if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare||command.kind==CommandKind::IfGameData){
                         const auto& v=command.variable;
                         item["variable"]=Json::array({v.operation,static_cast<int>(v.source),v.operand,v.upper,v.last});
                     }
@@ -216,7 +220,11 @@ std::string encodeProject(const ProjectDocument& d) {
         for(const auto& command:e.commands){
             Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
-                    if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare){
+                    if(command.kind==CommandKind::IfGameData||command.kind==CommandKind::ReadGameData){
+                        const auto& q=command.gameData;
+                        item["gameData"]=Json::array({static_cast<int>(q.kind),q.id,q.detail,q.includeEquipped});
+                    }
+                    if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare||command.kind==CommandKind::IfGameData){
                         const auto& v=command.variable;
                         item["variable"]=Json::array({v.operation,static_cast<int>(v.source),v.operand,v.upper,v.last});
                     }
@@ -393,10 +401,16 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),static_cast<int>(CommandKind::IfCompare)));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),static_cast<int>(CommandKind::ReadGameData)));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
-            if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare){
+            if(command.kind==CommandKind::IfGameData||command.kind==CommandKind::ReadGameData){
+                const auto& q=c.at("gameData");
+                if(!q.is_array()||q.size()!=4||!q.at(3).is_boolean())throw std::invalid_argument("Invalid game data query");
+                command.gameData={static_cast<GameDataKind>(integer(q.at(0),14)),
+                    static_cast<int>(integer(q.at(1),maxGameValues)),static_cast<int>(integer(q.at(2),maxGameValues)),q.at(3).get<bool>()};
+            }
+            if(command.kind==CommandKind::ControlVariables||command.kind==CommandKind::IfCompare||command.kind==CommandKind::IfGameData){
                 const auto& v=c.at("variable");
                 if(!v.is_array()||v.size()!=5)throw std::invalid_argument("Invalid variable options");
                 command.variable={static_cast<int>(integer(v.at(0),5)),
@@ -721,6 +735,23 @@ void validateRpgReferences(const ProjectDocument& document){
                 throw std::invalid_argument("Battle Processing references a missing troop");
             if(c.kind==CommandKind::Shop)validateShopGoods(document.database,c.goods);
             const auto& db=document.database;
+            if(c.kind==CommandKind::IfGameData||c.kind==CommandKind::ReadGameData){
+                const auto& q=c.gameData;const auto id=static_cast<RecordId>(q.id),detail=static_cast<RecordId>(q.detail);
+                bool exists=true;
+                switch(q.kind){
+                    case GameDataKind::Gold:case GameDataKind::PartySize:break;
+                    case GameDataKind::ItemCount:exists=findItem(db,id)!=nullptr;break;
+                    case GameDataKind::WeaponCount:exists=findWeapon(db,id)!=nullptr;break;
+                    case GameDataKind::ArmorCount:exists=findArmor(db,id)!=nullptr;break;
+                    default:
+                        exists=findActor(db,id)!=nullptr;
+                        if(q.kind==GameDataKind::ActorState)exists=exists&&findState(db,detail);
+                        if(q.kind==GameDataKind::ActorWeapon)exists=exists&&findWeapon(db,detail);
+                        if(q.kind==GameDataKind::ActorArmor)exists=exists&&findArmor(db,detail);
+                        break;
+                }
+                if(!exists)throw std::invalid_argument("Game data references missing database record");
+            }
             if(c.kind>=CommandKind::ChangePartyMember && c.kind<=CommandKind::ChangeEquipment){
                 if(c.index && !findActor(db,static_cast<RecordId>(c.index)))throw std::invalid_argument("Party command references missing actor");
                 if(c.kind==CommandKind::ChangeState){

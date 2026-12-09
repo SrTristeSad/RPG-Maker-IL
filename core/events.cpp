@@ -10,10 +10,10 @@ namespace {
 bool validIndex(int index){return index>=1 && index<=maxGameValues;}
 bool validNumber(int value){return value>=-maxGameNumber && value<=maxGameNumber;}
 bool validTrigger(EventTrigger trigger){return trigger==EventTrigger::Action || trigger==EventTrigger::Touch || trigger==EventTrigger::Autorun || trigger==EventTrigger::Parallel;}
-bool isIf(CommandKind k){return k==CommandKind::IfSwitch || k==CommandKind::IfVariable || k==CommandKind::IfVariableEqual || k==CommandKind::IfCompare;}
+bool isIf(CommandKind k){return k==CommandKind::IfSwitch || k==CommandKind::IfVariable || k==CommandKind::IfVariableEqual || k==CommandKind::IfCompare || k==CommandKind::IfGameData;}
 bool validVariableOptions(const EventCommand& c){
     const auto& v=c.variable;
-    const bool compare=c.kind==CommandKind::IfCompare;
+    const bool compare=c.kind==CommandKind::IfCompare||c.kind==CommandKind::IfGameData;
     if(!validIndex(c.index)||v.operation<0||v.operation>5||
        (compare?v.last!=0:(v.last!=0&&(!validIndex(v.last)||v.last<c.index))))return false;
     switch(v.source){
@@ -98,6 +98,60 @@ bool foregroundOnly(CommandKind kind){
         kind==CommandKind::ChangeItem||kind==CommandKind::ChangeExp||kind==CommandKind::Shop||
         (kind>=CommandKind::ChangePartyMember&&kind<=CommandKind::SelectItem);
 }
+}
+bool validGameDataQuery(const GameDataQuery& q) noexcept{
+    if(q.includeEquipped&&q.kind!=GameDataKind::WeaponCount&&q.kind!=GameDataKind::ArmorCount)return false;
+    switch(q.kind){
+        case GameDataKind::Gold:case GameDataKind::PartySize:return q.id==0&&q.detail==0;
+        case GameDataKind::ActorState:case GameDataKind::ActorWeapon:case GameDataKind::ActorArmor:
+            return validIndex(q.id)&&validIndex(q.detail);
+        case GameDataKind::ActorParameter:return validIndex(q.id)&&q.detail>=0&&q.detail<8;
+        case GameDataKind::ItemCount:case GameDataKind::WeaponCount:case GameDataKind::ArmorCount:
+        case GameDataKind::PartyMember:case GameDataKind::ActorLevel:case GameDataKind::ActorHP:
+        case GameDataKind::ActorMP:case GameDataKind::ActorTP:case GameDataKind::ActorExp:
+            return validIndex(q.id)&&q.detail==0;
+    }
+    return false;
+}
+std::optional<int> readPartyData(const Database& db,const Party& party,const GameDataQuery& q){
+    if(!validGameDataQuery(q))return {};
+    const auto id=static_cast<RecordId>(q.id),detail=static_cast<RecordId>(q.detail);
+    const auto bounded=[](long long n){return static_cast<int>(std::clamp(n,0LL,static_cast<long long>(maxGameNumber)));};
+    switch(q.kind){
+        case GameDataKind::Gold:return bounded(party.gold);
+        case GameDataKind::PartySize:return static_cast<int>(party.actors.size());
+        case GameDataKind::ItemCount:return party.count(DropKind::Item,id);
+        case GameDataKind::WeaponCount:case GameDataKind::ArmorCount:{
+            const bool weapon=q.kind==GameDataKind::WeaponCount;
+            int count=party.count(weapon?DropKind::Weapon:DropKind::Armor,id);
+            if(q.includeEquipped)for(const auto& actor:party.actors){
+                if(weapon)count+=actor.weaponId==id;
+                else count+=static_cast<int>(std::count(actor.armorIds.begin(),actor.armorIds.end(),id));
+            }
+            return count;
+        }
+        default:break;
+    }
+    const auto active=std::find_if(party.actors.begin(),party.actors.end(),[&](const auto& a){return a.battler.id==id;});
+    if(q.kind==GameDataKind::PartyMember)return active!=party.actors.end()?1:0;
+    const PartyActor* actor=active==party.actors.end()?nullptr:&*active;
+    if(!actor){const auto reserve=party.reserves.find(id);if(reserve!=party.reserves.end())actor=&reserve->second;}
+    if(!actor){
+        if(q.kind==GameDataKind::ActorState||q.kind==GameDataKind::ActorWeapon||q.kind==GameDataKind::ActorArmor)return 0;
+        return {};
+    }
+    switch(q.kind){
+        case GameDataKind::ActorLevel:return actor->level;
+        case GameDataKind::ActorHP:return actor->battler.hp;
+        case GameDataKind::ActorMP:return actor->battler.mp;
+        case GameDataKind::ActorTP:return actor->battler.tp;
+        case GameDataKind::ActorExp:return bounded(actor->exp);
+        case GameDataKind::ActorState:return actor->battler.states.count(detail)?1:0;
+        case GameDataKind::ActorWeapon:return actor->weaponId==detail?1:0;
+        case GameDataKind::ActorArmor:return std::find(actor->armorIds.begin(),actor->armorIds.end(),detail)!=actor->armorIds.end()?1:0;
+        case GameDataKind::ActorParameter:return effectiveParameters(db,actor->battler)[q.detail];
+        default:return {};
+    }
 }
 std::vector<std::string> choiceOptions(const std::string& text){
     std::vector<std::string> result;
@@ -227,6 +281,10 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                         if(!validIndex(command.index) || !validNumber(command.value))throw std::invalid_argument("Invalid variable");break;
                     case CommandKind::ControlVariables:case CommandKind::IfCompare:
                         if(!validVariableOptions(command))throw std::invalid_argument("Invalid variable operation");break;
+                    case CommandKind::IfGameData:case CommandKind::ReadGameData:
+                        if(!validGameDataQuery(command.gameData)||!validIndex(command.index)||
+                           (command.kind==CommandKind::IfGameData&&!validVariableOptions(command)))
+                            throw std::invalid_argument("Invalid game data query");break;
                     case CommandKind::SelfSwitch:if(command.index<1 || command.index>4 || (command.value!=0 && command.value!=1))throw std::invalid_argument("Invalid self switch");break;
                     case CommandKind::Wait:if(command.value<1 || command.value>60000)throw std::invalid_argument("Wait must be 1-60000 ms");break;
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
@@ -419,6 +477,20 @@ void EventSequence::advance(){
                         const int rhs=v.source==OperandSource::Random?
                             std::uniform_int_distribution<int>(v.operand,v.upper)(*random_):operand;
                         vars[id]=applyVariable(vars[id],rhs,v.operation);
+                    }
+                }
+                break;
+            }
+            case CommandKind::IfGameData:case CommandKind::ReadGameData:{
+                const auto data=validGameDataQuery(c.gameData)&&dataReader?dataReader(c.gameData):std::optional<int>{};
+                if(c.kind==CommandKind::ReadGameData){
+                    if(validIndex(c.index))gameState().variables[c.index]=std::clamp(data.value_or(0),-maxGameNumber,maxGameNumber);
+                }else{
+                    const auto& v=c.variable;
+                    if(!data||!validVariableOptions(c))cursor_=flowTargets_[at];
+                    else{
+                        const int rhs=v.source==OperandSource::Variable?gameState().variables[v.operand]:v.operand;
+                        if(!compareVariable(*data,rhs,v.operation))cursor_=flowTargets_[at];
                     }
                 }
                 break;

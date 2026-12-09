@@ -77,6 +77,13 @@ int main() {
     comparison.variable={5,il::OperandSource::Variable,7,0,0};
     doc.events[0].pages[0].commands.push_back(comparison);
     doc.events[0].pages[0].commands.push_back({il::CommandKind::End});
+    il::EventCommand dataRead;dataRead.kind=il::CommandKind::ReadGameData;dataRead.index=8;
+    dataRead.gameData={il::GameDataKind::WeaponCount,1,0,true};
+    doc.events[0].pages[0].commands.push_back(dataRead);
+    il::EventCommand dataIf;dataIf.kind=il::CommandKind::IfGameData;dataIf.gameData={il::GameDataKind::ActorParameter,1,2};
+    dataIf.variable={1,il::OperandSource::Variable,8,0,0};
+    doc.events[0].pages[0].commands.push_back(dataIf);
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::End});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::Loop});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::BreakLoop});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::RepeatAbove});
@@ -120,6 +127,8 @@ int main() {
     const auto& math=loopCommands[6];const auto& compare=loopCommands[7];
     CHECK(math.kind==il::CommandKind::ControlVariables&&math.index==4&&math.variable.operation==3&&math.variable.source==il::OperandSource::Random&&math.variable.operand==-20&&math.variable.upper==30&&math.variable.last==7);
     CHECK(compare.kind==il::CommandKind::IfCompare&&compare.variable.operation==5&&compare.variable.source==il::OperandSource::Variable&&compare.variable.operand==7);
+    CHECK(loopCommands[9].kind==il::CommandKind::ReadGameData&&loopCommands[9].index==8&&loopCommands[9].gameData.kind==il::GameDataKind::WeaponCount&&loopCommands[9].gameData.id==1&&loopCommands[9].gameData.includeEquipped);
+    CHECK(loopCommands[10].kind==il::CommandKind::IfGameData&&loopCommands[10].gameData.kind==il::GameDataKind::ActorParameter&&loopCommands[10].gameData.detail==2&&loopCommands[10].variable.operand==8);
     CHECK(loopCommands[loopCommands.size()-6].kind==il::CommandKind::Loop);
     CHECK(loopCommands[loopCommands.size()-5].kind==il::CommandKind::BreakLoop);
     CHECK(loopCommands[loopCommands.size()-4].kind==il::CommandKind::RepeatAbove);

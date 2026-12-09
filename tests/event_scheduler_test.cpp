@@ -93,5 +93,13 @@ int main(){
     jumper.update(0.2f);CHECK(!jumper.moving() && jumper.jumpHeight()==0);
     CHECK(advanceForcedRoute(leap,jumper,forced,scene,1,grid,properties,state,200)==RouteResult::Complete);
     Player fast({0,0});CHECK(fast.step(grid,properties,Direction::Down,80));fast.update(0.08f);CHECK(!fast.moving());
+    GameState queryState;ParallelEvents queryParallel(queryState);
+    int gold=123;queryParallel.dataReader=[&](const GameDataQuery& q)->std::optional<int>{return q.kind==GameDataKind::Gold?std::optional<int>{gold}:std::nullopt;};
+    MapEvent queryEvent{99,1,{0,0},"Query"};EventPage queryPage;queryPage.trigger=EventTrigger::Parallel;
+    EventCommand query;query.kind=CommandKind::ReadGameData;query.index=9;
+    queryPage.commands={query};queryEvent.pages={queryPage};
+    std::vector<MapEvent> queryEvents{queryEvent};
+    queryParallel.tick(queryEvents,1,16);CHECK(queryState.variables[9]==123);
+    gold=45;queryParallel.tick(queryEvents,1,16);CHECK(queryState.variables[9]==45);
     std::cout<<"Parallel and route tests passed\n";
 }

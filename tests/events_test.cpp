@@ -257,5 +257,40 @@ int main(){
         if(command.kind==CommandKind::IfCompare)mathEvent.pages[0].commands.push_back({CommandKind::End});
         rejected=false;try{validateEvents({mathEvent},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     }
+    Database dataDb;Party dataParty;
+    PartyActor hero;hero.battler.id=1;hero.battler.hp=25;hero.battler.mp=9;hero.battler.tp=8;
+    hero.battler.parameters={40,20,12,9,8,7,6,5};hero.level=4;hero.exp=123;hero.weaponId=3;hero.armorIds[0]=5;
+    hero.battler.states[2]=3;dataParty.actors.push_back(hero);
+    PartyActor reserve;reserve.battler.id=2;reserve.level=8;dataParty.reserves.emplace(2,reserve);
+    dataParty.gold=70;CHECK(dataParty.changeItem(DropKind::Item,2,4));CHECK(dataParty.changeItem(DropKind::Weapon,3,2));
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::Gold})==70);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ItemCount,2})==4);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::WeaponCount,3,0,true})==3);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ArmorCount,5,0,true})==1);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::PartySize})==1);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::PartyMember,2})==0);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorLevel,2})==8);
+    CHECK(!readPartyData(dataDb,dataParty,{GameDataKind::ActorLevel,3}));
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorHP,1})==25);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorMP,1})==9);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorTP,1})==8);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorExp,1})==123);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorParameter,1,2})==12);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorState,1,2})==1);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorWeapon,1,3})==1);
+    CHECK(readPartyData(dataDb,dataParty,{GameDataKind::ActorArmor,1,5})==1);
+    CHECK(!validGameDataQuery({GameDataKind::ActorParameter,1,8}));
+    CHECK(!validGameDataQuery({GameDataKind::ItemCount,2,0,true}));
+    EventCommand read;read.kind=CommandKind::ReadGameData;read.index=10;read.gameData={GameDataKind::Gold};
+    EventCommand condition;condition.kind=CommandKind::IfGameData;condition.gameData={GameDataKind::ItemCount,2};
+    condition.variable={1,OperandSource::Constant,4,0,0};
+    MapEvent dataEvent{93,1,{0,0},"Data"};EventPage dataPage;dataPage.trigger=EventTrigger::Parallel;
+    dataPage.commands={read,condition,{CommandKind::SetVariable,"",{},11,1},{CommandKind::Else},
+        {CommandKind::SetVariable,"",{},11,2},{CommandKind::End}};
+    dataEvent.pages={dataPage};validateEvents({dataEvent},maps);
+    EventSequence dataSeq;dataSeq.dataReader=[&](const GameDataQuery& q){return readPartyData(dataDb,dataParty,q);};
+    dataSeq.begin(dataEvent);CHECK(dataSeq.state.variables[10]==70&&dataSeq.state.variables[11]==1);
+    CHECK(dataParty.changeItem(DropKind::Item,2,-4));dataSeq.begin(dataEvent);CHECK(dataSeq.state.variables[11]==2);
+    EventSequence noData;noData.begin(dataEvent);CHECK(noData.state.variables[10]==0&&noData.state.variables[11]==2);
     std::cout<<"Event tests passed\n";
 }

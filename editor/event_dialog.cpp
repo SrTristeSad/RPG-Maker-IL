@@ -33,6 +33,20 @@ QString variableLabel(const il::EventCommand& c){
         v.source==il::OperandSource::Random?QStringLiteral("Random(%1, %2)").arg(v.operand).arg(v.upper):QString::number(v.operand);
     return (compare?QStringLiteral("IF "):QString())+lhs+" "+operations.value(v.operation,"?")+" "+rhs;
 }
+QStringList gameDataNames(){return {"Gold","Item count","Weapon count","Armor count","Party size","Actor in party",
+    "Actor level","Actor HP","Actor MP","Actor TP","Actor has state","Actor equipped weapon","Actor equipped armor","Actor parameter","Actor EXP"};}
+QString gameDataLabel(const il::EventCommand& c){
+    const auto& q=c.gameData;const auto& v=c.variable;
+    auto name=gameDataNames().value(static_cast<int>(q.kind),"?");
+    if(q.id)name+=QStringLiteral(" #%1").arg(q.id);
+    if(q.kind==il::GameDataKind::ActorParameter)name+=QStringLiteral(" [%1]").arg(q.detail);
+    else if(q.detail)name+=QStringLiteral(" / #%1").arg(q.detail);
+    if(q.includeEquipped)name+=" (with equipped)";
+    if(c.kind==il::CommandKind::ReadGameData)return QStringLiteral("Variable %1 = %2").arg(c.index).arg(name);
+    const QStringList ops{"=",">=","<=",">","<","!="};
+    return "IF "+name+" "+ops.value(v.operation,"?")+" "+
+        (v.source==il::OperandSource::Variable?QStringLiteral("Variable %1").arg(v.operand):QString::number(v.operand));
+}
 QString commandLabel(const il::EventCommand& c){
     switch(c.kind){
         case il::CommandKind::Text:return "Show Text: "+(c.dialogue.speaker.empty()?QString():str(c.dialogue.speaker)+": ")+str(c.text).left(64);
@@ -84,6 +98,7 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::Label:return "Label: "+str(c.text);
         case il::CommandKind::JumpLabel:return "Jump to Label: "+str(c.text);
         case il::CommandKind::ControlVariables:case il::CommandKind::IfCompare:return variableLabel(c);
+        case il::CommandKind::IfGameData:case il::CommandKind::ReadGameData:return gameDataLabel(c);
         case il::CommandKind::Wait:return QStringLiteral("Wait %1 ms").arg(c.value);
         case il::CommandKind::Choice:return QStringLiteral("Show Choices -> Variable %1").arg(c.index);
     }
@@ -288,10 +303,53 @@ bool editVariableOptions(QWidget* parent,il::EventCommand& c){
         operand->value(),source->currentIndex()==2?upper->value():0,compare||last->value()==first->value()?0:last->value()};
     return true;
 }
+bool editGameData(QWidget* parent,il::EventCommand& c){
+    const bool compare=c.kind==il::CommandKind::IfGameData;
+    const auto& q=c.gameData;const auto& v=c.variable;
+    QDialog dialog(parent);dialog.setWindowTitle(compare?"Conditional Branch: Game Data":"Read Game Data");
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* kind=new QComboBox;kind->addItems(gameDataNames());kind->setCurrentIndex(static_cast<int>(q.kind));
+    auto* id=new QSpinBox;id->setRange(1,il::maxGameValues);id->setValue(q.id);
+    auto* detail=new QSpinBox;detail->setRange(1,il::maxGameValues);
+    auto* parameter=new QComboBox;parameter->addItems({"Max HP","Max MP","Attack","Defense","Magic Attack","Magic Defense","Agility","Luck"});
+    if(q.kind==il::GameDataKind::ActorParameter)parameter->setCurrentIndex(q.detail);
+    else detail->setValue(q.detail);
+    auto* equipped=new QCheckBox("Include equipped by active party");equipped->setChecked(q.includeEquipped);
+    auto* dest=new QSpinBox;dest->setRange(1,il::maxGameValues);dest->setValue(c.index);
+    auto* op=new QComboBox;op->addItems({"Equal","Greater or equal","Less or equal","Greater","Less","Not equal"});op->setCurrentIndex(v.operation);
+    auto* source=new QComboBox;source->addItems({"Constant","Variable"});source->setCurrentIndex(static_cast<int>(v.source));
+    auto* rhs=new QSpinBox;rhs->setRange(-il::maxGameNumber,il::maxGameNumber);rhs->setValue(v.operand);
+    form->addRow("Game data",kind);auto* idLabel=new QLabel("Record ID");form->addRow(idLabel,id);
+    auto* detailLabel=new QLabel("Second record ID");form->addRow(detailLabel,detail);
+    form->addRow("Parameter",parameter);form->addRow(equipped);
+    if(compare){form->addRow("Comparison",op);form->addRow("Compare with",source);form->addRow("Value / variable ID",rhs);}
+    else{form->addRow("Destination variable",dest);op->hide();source->hide();rhs->hide();}
+    auto update=[&]{
+        const int k=kind->currentIndex();
+        id->setEnabled(k!=0&&k!=4);idLabel->setText(k>=5?"Actor ID":"Record ID");
+        detail->setEnabled(k>=10&&k<=12);
+        detailLabel->setText(k==10?"State ID":k==11?"Weapon ID":k==12?"Armor ID":"Second record ID");
+        parameter->setEnabled(k==13);equipped->setEnabled(k==2||k==3);
+        const bool variable=source->currentIndex()==1;
+        rhs->setRange(variable?1:-il::maxGameNumber,variable?il::maxGameValues:il::maxGameNumber);
+    };
+    QObject::connect(kind,&QComboBox::currentIndexChanged,&dialog,[&](int){update();});
+    QObject::connect(source,&QComboBox::currentIndexChanged,&dialog,[&](int){update();});update();
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return false;
+    c.gameData={static_cast<il::GameDataKind>(kind->currentIndex()),id->isEnabled()?id->value():0,
+        parameter->isEnabled()?parameter->currentIndex():detail->isEnabled()?detail->value():0,
+        equipped->isEnabled()&&equipped->isChecked()};
+    c.index=compare?1:dest->value();
+    if(compare)c.variable={op->currentIndex(),static_cast<il::OperandSource>(source->currentIndex()),rhs->value(),0,0};
+    return true;
+}
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item","Loop","Break Loop","Repeat Above","Exit Event Processing","Label","Jump to Label","Control Variables","Conditional Branch: Variable"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item","Loop","Break Loop","Repeat Above","Exit Event Processing","Label","Jump to Label","Control Variables","Conditional Branch: Variable","Conditional Branch: Game Data","Read Game Data"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -344,6 +402,13 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    if(kind->currentIndex()>=static_cast<int>(il::CommandKind::IfGameData)){
+        il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
+        if(c.kind==next.kind)next=c;
+        else next.variable={1,il::OperandSource::Constant,1,0,0};
+        if(!editGameData(parent,next))return false;
+        c=std::move(next);return true;
+    }
     if(kind->currentIndex()>=static_cast<int>(il::CommandKind::ControlVariables)){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
         if(c.kind==next.kind)next=c;
