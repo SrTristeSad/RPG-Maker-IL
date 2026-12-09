@@ -242,14 +242,18 @@ public:
             document_->events.push_back({1,interior,{2,1},"Door",il::EventTrigger::Action,true,"Hello",il::PlayerStart{1,{3,3}}});
             document_->playerStart=il::PlayerStart{interior,{1,1}};
             il::character::Design design;design.hair=3;design.clothes=QColor("#357d86");
+            design.face=1;design.eyeStyle=2;
             document_->characterPng=il::character::encodeSheet(design);
+            document_->pictures.push_back({1,"Generated portrait",il::character::encodePortrait(design,il::character::Expression::Happy)});
             writeDocument(target);
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if(document_->events.size()!=1 || document_->events[0].message!="Hello" || !document_->events[0].transfer)return false;
             if(!document_->playerStart || document_->playerStart->map!=interior || document_->playerStart->cell.x!=1 || document_->characterPng.empty())return false;
             const auto designReloaded=il::character::readDesign(document_->characterPng);
-            if(!designReloaded||designReloaded->hair!=3||designReloaded->clothes!=QColor("#357d86"))return false;
+            if(!designReloaded||designReloaded->hair!=3||designReloaded->clothes!=QColor("#357d86")||designReloaded->face!=1||designReloaded->eyeStyle!=2)return false;
+            const auto* face=il::findPicture(document_->pictures,1);
+            if(!face||face->png!=il::character::encodePortrait(*designReloaded,il::character::Expression::Happy))return false;
             if(document_->maps.size()!=1 || document_->maps[0].id!=interior || document_->maps[0].parent!=il::initialMapId || document_->maps[0].grid.width()!=6 || document_->maps[0].grid.tile(1,1,0)!=23 || document_->nextMapId!=copy+1) return false;
             if (dirty_ || document_->project.title != "Smoke test" ||
                 document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3 || document_->properties.flags(il::importedTileBase+1)!=(il::blockAll|il::damageFlag)) return false;
@@ -644,6 +648,29 @@ private:
                 if(QImage::fromData(bytes,"PNG").isNull())throw std::invalid_argument("Invalid PNG pixels");
                 staged=std::move(next);rebuild();list->setCurrentRow(static_cast<int>(staged.size()-1));
             }catch(const std::exception& e){QMessageBox::warning(&dialog,"Pictures",QString::fromUtf8(e.what()));}
+        });
+        auto* portrait=new QPushButton("Generate Portrait...");row->insertWidget(1,portrait);
+        connect(portrait,&QPushButton::clicked,&dialog,[&]{
+            std::vector<il::character::Design> designs;QStringList names;
+            auto add=[&](const QString& name,const std::string& png){
+                if(const auto design=il::character::readDesign(png)){names.push_back(name);designs.push_back(*design);}
+            };
+            add("Player",document_->characterPng);
+            for(const auto& actor:document_->database.actors)add(QStringLiteral("Actor %1: %2").arg(actor.id).arg(fromUtf8(actor.name)),actor.characterPng);
+            for(const auto& event:document_->events)for(std::size_t i=0;i<event.pages.size();++i)
+                add(QStringLiteral("Event %1: %2 / page %3").arg(event.id).arg(fromUtf8(event.name)).arg(static_cast<int>(i+1)),event.pages[i].spritePng);
+            if(names.isEmpty()){QMessageBox::information(&dialog,"Portrait","Create a character with the generator first.");return;}
+            bool ok=false;const auto selected=QInputDialog::getItem(&dialog,"Portrait","Character",names,0,false,&ok);if(!ok)return;
+            const QStringList expressions{"Neutral","Happy","Angry","Sad","Surprised"};
+            const auto face=QInputDialog::getItem(&dialog,"Portrait","Expression",expressions,0,false,&ok);if(!ok)return;
+            const auto name=QInputDialog::getText(&dialog,"Portrait","Picture name",QLineEdit::Normal,selected+" - "+face,&ok).trimmed();
+            if(!ok||name.isEmpty())return;
+            try{
+                const auto png=il::character::encodePortrait(designs.at(static_cast<std::size_t>(names.indexOf(selected))),static_cast<il::character::Expression>(expressions.indexOf(face)));
+                int id=1;while(il::findPicture(staged,id))++id;
+                auto next=staged;next.push_back({id,name.toUtf8().toStdString(),png});il::validatePictures(next);
+                staged=std::move(next);rebuild();list->setCurrentRow(static_cast<int>(staged.size()-1));
+            }catch(const std::exception& e){QMessageBox::warning(&dialog,"Portrait",QString::fromUtf8(e.what()));}
         });
         connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0){staged.erase(staged.begin()+i);rebuild();}});
         layout->addWidget(new QLabel("PNG up to 2048 x 2048; 2 MiB per image and 4 MiB combined."));
