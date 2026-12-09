@@ -139,9 +139,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                                return target.id==static_cast<EventId>(command.index) && (n>=events.size() || target.map==e.map);
                            }))throw std::invalid_argument("Move route references a missing event on this map");
                         break;
-                    case CommandKind::SetMoveRoute:
-                moveRoute=ForcedRoute{(c.extra&2)?event_:static_cast<EventId>(c.index),c.text,c.value,(c.extra&1)!=0};break;
-            case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
+                    case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
                         if(!validPictureCommand(static_cast<PictureOp>(static_cast<int>(command.kind)-static_cast<int>(CommandKind::ShowPicture)),command.index,command.picture))
                             throw std::invalid_argument("Invalid picture command");break;
                     case CommandKind::FadeOut:case CommandKind::FadeIn:case CommandKind::FlashScreen:
@@ -290,6 +288,8 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::SetMoveRoute:
+                moveRoute=ForcedRoute{(c.extra&2)?event_:static_cast<EventId>(c.index),c.text,c.value,(c.extra&1)!=0};break;
             case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
                 if(pictureHandler)pictureHandler(c);
                 if(c.picture.wait && (c.kind==CommandKind::MovePicture || c.kind==CommandKind::TintPicture))waitMs=c.picture.duration;
