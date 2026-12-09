@@ -93,8 +93,8 @@ bool editActor(QWidget* parent,il::ActorRecord& a,const il::Database& db){
     form->addRow(graphic);QObject::connect(graphic,&QPushButton::clicked,&dialog,[&]{editBattleGraphic(&dialog,battleSprite,true);});
     auto mapSprite=a.characterPng;auto* mapGraphic=new QPushButton("Map Character...");
     form->addRow(mapGraphic);QObject::connect(mapGraphic,&QPushButton::clicked,&dialog,[&]{editBattleGraphic(&dialog,mapSprite,false,true);});
-    auto* generate=new QPushButton("Generate Map Character...");form->addRow(generate);
-    QObject::connect(generate,&QPushButton::clicked,&dialog,[&]{il::character::edit(&dialog,mapSprite);});
+    auto* generate=new QPushButton("Generate Character...");form->addRow(generate);
+    QObject::connect(generate,&QPushButton::clicked,&dialog,[&]{il::character::edit(&dialog,mapSprite,&battleSprite);});
     if(!acceptDialog(dialog,layout))return false;
     a.characterPng=std::move(mapSprite);
     a.battleSpritePng=std::move(battleSprite);

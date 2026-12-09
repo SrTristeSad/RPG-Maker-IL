@@ -1,5 +1,7 @@
 #include "character_generator.hpp"
 #include "player.hpp"
+#include "database.hpp"
+#include <QCheckBox>
 #include <QBuffer>
 #include <QByteArray>
 #include <QColorDialog>
@@ -40,7 +42,7 @@ void outlined(QPainter& p,int x,int y,int w,int h,const QColor& c){
     block(p,x,y,w,h,QColor("#322a35"));
     if(w>2&&h>2)block(p,x+1,y+1,w-2,h-2,c);
 }
-void frame(QPainter& p,const Design& d,int direction,int column){
+void frame(QPainter& p,const Design& d,int direction,int column,int handX=0,int handY=0,bool posed=false){
     const QColor outline("#322a35"),skin=d.skin,skinShade=skin.darker(120),
         hair=d.hairColor,hairShade=hair.darker(145),cloth=d.clothes,shade=cloth.darker(145),light=cloth.lighter(128);
     const bool back=direction==3,side=direction==1||direction==2;
@@ -62,8 +64,10 @@ void frame(QPainter& p,const Design& d,int direction,int column){
     block(p,leftFoot,leftY+6,6,2,outline);block(p,rightFoot,rightY+6,6,2,outline);
     // Far arm, torso, near arm and clothing details.
     const int armOffset=side?step*2:step;
-    outlined(p,tx-4,25+bob+armOffset,5,11,cloth);
-    block(p,tx-3,32+bob+armOffset,3,3,skin);
+    if(!posed){
+        outlined(p,tx-4,25+bob+armOffset,5,11,cloth);
+        block(p,tx-3,32+bob+armOffset,3,3,skin);
+    }
     outlined(p,tx,23+bob,torso,16,cloth);
     block(p,tx+2,25+bob,torso-4,3,light);
     block(p,tx+1,35+bob,torso-2,3,shade);
@@ -79,6 +83,14 @@ void frame(QPainter& p,const Design& d,int direction,int column){
     }
     outlined(p,tx+torso-1,25+bob-armOffset,5,11,cloth);
     block(p,tx+torso,32+bob-armOffset,3,3,skin);
+    if(posed){
+        const QPoint shoulder(tx+3,28+bob),hand(handX,handY+bob);
+        const QPoint elbow((shoulder.x()+hand.x())/2,(shoulder.y()+hand.y())/2+2);
+        p.setPen(QPen(outline,7,Qt::SolidLine,Qt::SquareCap));p.drawLine(shoulder,elbow);p.drawLine(elbow,hand);
+        p.setPen(QPen(cloth,5,Qt::SolidLine,Qt::SquareCap));p.drawLine(shoulder,elbow);p.drawLine(elbow,hand);
+        outlined(p,hand.x()-2,hand.y()-2,5,5,skin);
+        p.setPen(Qt::NoPen);
+    }
     // Head with clipped corners, ear, and shaded face.
     block(p,hx+2,hy,hw-4,2,outline);
     block(p,hx,hy+2,hw,17,outline);
@@ -138,6 +150,54 @@ QImage renderSheet(const Design& d){
         frame(p,d,row,col);p.restore();
     }
     p.end();image.setText(recipeKey,recipe(d));return image;
+}
+QImage renderBattleSheet(const Design& d){
+    if(!valid(d))throw std::invalid_argument("Invalid battle design");
+    QImage image(battleFrameSize*9,battleFrameSize*6,QImage::Format_ARGB32);image.fill(Qt::transparent);
+    QPainter p(&image);p.setRenderHint(QPainter::Antialiasing,false);
+    // MZ-compatible sheet layout: six motions per column group; three frames per motion.
+    // All poses face left, with independent arm, foot, lean and body-height adjustments.
+    for(int motion=0;motion<18;++motion)for(int col=0;col<3;++col){
+        const int step=col-1;int dx=0,dy=0,walk=1,hx=6,hy=34;double lean=0,scaleY=1;
+        bool posed=true;
+        switch(motion){
+            case 0:walk=col;posed=false;break; // walk
+            case 1:dy=col==1?-1:0;posed=false;break; // wait
+            case 2:hx=0;hy=24-col*2;dy=col==1?-1:0;break; // chant
+            case 3:hx=0;hy=24+col;lean=-7;break; // guard
+            case 4:dx=3+col;lean=12-col*4;hx=1;hy=22;break; // damage
+            case 5:dx=4+col*2;lean=12;walk=col;posed=false;break; // evade
+            case 6:dx=col==1?-7:0;hx=col==1?-9:2;hy=28;lean=col==1?-10:0;break; // thrust
+            case 7:dx=col==1?-6:0;hx=col==0?8:col==1?-10:0;hy=col==0?13:col==1?23:37;lean=col==1?-12:0;break; // swing
+            case 8:hx=col==1?-9:0;hy=24;lean=col==1?-4:0;break; // missile
+            case 9:hx=col==1?-6:1;hy=col==1?17:27;dy=col==1?-3:0;break; // skill
+            case 10:hx=col==1?-5:4;hy=col==1?12:22;dy=col==1?-3:0;break; // spell
+            case 11:hx=col==1?0:5;hy=col==1?15:30;break; // item
+            case 12:dx=step*3;walk=col;posed=false;break; // escape, facing right
+            case 13:hx=col==1?0:3;hy=col==1?8:15;dy=col==1?-4:0;break; // victory
+            case 14:scaleY=0.75;lean=-10;hx=0;hy=38;break; // dying
+            case 15:lean=step*9;hx=3;hy=25+step*3;break; // abnormal
+            case 16:scaleY=0.85;lean=15;hx=5;hy=32;break; // sleep
+            case 17:lean=90;posed=false;break; // dead
+        }
+        const int x=(motion/6*3+col)*battleFrameSize,y=(motion%6)*battleFrameSize;
+        p.save();p.translate(x,y);p.setClipRect(0,0,battleFrameSize,battleFrameSize);
+        if(motion==17){
+            // Lay the sprite horizontally near the common ground baseline.
+            p.translate(54,43);p.rotate(90);p.translate(-16,-22);
+        }else{
+            p.translate(32+dx,60+dy);p.rotate(lean);p.scale(1,scaleY);p.translate(-16,-48);
+        }
+        frame(p,d,motion==12?2:1,walk,hx,hy,posed);
+        p.restore();
+    }
+    p.end();image.setText(recipeKey,recipe(d));return image;
+}
+std::string encodeBattleSheet(const Design& d){
+    const auto image=renderBattleSheet(d);QByteArray bytes;QBuffer buffer(&bytes);
+    if(!buffer.open(QIODevice::WriteOnly)||!image.save(&buffer,"PNG"))throw std::runtime_error("Cannot encode battle PNG");
+    std::string png(bytes.constData(),static_cast<std::size_t>(bytes.size()));
+    il::sideViewFrame(png,17,2);return png;
 }
 QImage renderPortrait(const Design& d,Expression expression){
     if(!valid(d)||static_cast<int>(expression)<0||static_cast<int>(expression)>4)throw std::invalid_argument("Invalid portrait design");
@@ -221,7 +281,7 @@ std::optional<Design> readDesign(const std::string& png){
         for(int i=0;i<3;++i){bool ok=false;*facial[i]=parts[i+9].toInt(&ok);if(!ok)return {};}}
     return valid(d)?std::optional<Design>{d}:std::nullopt;
 }
-bool edit(QWidget* parent,std::string& png){
+bool edit(QWidget* parent,std::string& png,std::string* battlePng){
     const auto previous=readDesign(png);Design d=previous.value_or(Design{});if(!previous)d.hair=2;
     QDialog dialog(parent);dialog.setWindowTitle("Character Generator");dialog.resize(880,660);
     auto* root=new QVBoxLayout(&dialog);
@@ -239,18 +299,41 @@ bool edit(QWidget* parent,std::string& png){
     form->addRow("Face",face);form->addRow("Eyes",eyes);form->addRow("Mouth",mouth);
     auto* previewBox=new QVBoxLayout;columns->addLayout(previewBox,2);
     auto* direction=new QComboBox;direction->addItems({"Down","Left","Right","Up"});
+    auto* battleMode=new QCheckBox("Battle preview");
+    auto* motion=new QComboBox;motion->addItems({"Walk","Wait","Chant","Guard","Damage","Evade","Thrust","Swing","Missile","Skill","Spell","Item","Escape","Victory","Dying","Abnormal","Sleep","Dead"});
+    motion->setEnabled(false);motion->setCurrentIndex(1);
     auto* animated=new QLabel;animated->setAlignment(Qt::AlignCenter);animated->setFixedSize(128,192);
     auto* all=new QLabel;all->setAlignment(Qt::AlignCenter);all->setMinimumSize(192,288);
     auto* images=new QHBoxLayout;images->addWidget(animated);images->addWidget(all,1);
-    previewBox->addWidget(direction);previewBox->addLayout(images,1);
-    previewBox->addWidget(new QLabel("Walking preview / 3 x 4 transparent PNG"));
+    auto* previewControls=new QHBoxLayout;previewControls->addWidget(direction);previewControls->addWidget(battleMode);previewControls->addWidget(motion);
+    previewBox->addLayout(previewControls);previewBox->addLayout(images,1);
+    auto* sheetLabel=new QLabel("Walking preview / 3 x 4 transparent PNG");previewBox->addWidget(sheetLabel);
     auto* portraitRow=new QHBoxLayout;previewBox->addLayout(portraitRow);
     auto* portrait=new QLabel;portrait->setFixedSize(144,144);portraitRow->addWidget(portrait);
     auto* expression=new QComboBox;expression->addItems({"Neutral","Happy","Angry","Sad","Surprised"});portraitRow->addWidget(expression,1);
-    QImage sheet;int phase=0;
-    auto showFrame=[&]{if(sheet.isNull())return;const int steps[]={0,1,2,1};animated->setPixmap(enlarged(sheet.copy(steps[phase]*frameWidth,direction->currentIndex()*frameHeight,frameWidth,frameHeight),animated->size()));};
+    QImage sheet,battleSheet;int phase=0;
+    auto showFrame=[&]{
+        const int steps[]={0,1,2,1};
+        if(battleMode->isChecked()){
+            if(battleSheet.isNull())return;
+            const int m=motion->currentIndex(),col=m/6*3+steps[phase];
+            animated->setPixmap(enlarged(battleSheet.copy(col*battleFrameSize,(m%6)*battleFrameSize,battleFrameSize,battleFrameSize),animated->size()));
+        }else if(!sheet.isNull())animated->setPixmap(enlarged(sheet.copy(steps[phase]*frameWidth,direction->currentIndex()*frameHeight,frameWidth,frameHeight),animated->size()));
+    };
     auto refreshPortrait=[&]{portrait->setPixmap(QPixmap::fromImage(renderPortrait(d,static_cast<Expression>(expression->currentIndex()))));};
-    auto refresh=[&]{sheet=renderSheet(d);all->setPixmap(enlarged(sheet,QSize(192,384)));showFrame();refreshPortrait();};
+    auto refresh=[&]{
+        sheet=renderSheet(d);
+        if(battleMode->isChecked()){
+            battleSheet=renderBattleSheet(d);all->setPixmap(enlarged(battleSheet,QSize(300,288)));
+        }else all->setPixmap(enlarged(sheet,QSize(192,384)));
+        showFrame();refreshPortrait();
+    };
+    QObject::connect(battleMode,&QCheckBox::toggled,&dialog,[&](bool enabled){
+        direction->setEnabled(!enabled);motion->setEnabled(enabled);
+        sheetLabel->setText(enabled?"Battle preview / 9 x 6 transparent PNG":"Walking preview / 3 x 4 transparent PNG");
+        phase=0;refresh();
+    });
+    QObject::connect(motion,&QComboBox::currentIndexChanged,&dialog,[&](int){phase=0;showFrame();});
     QObject::connect(expression,&QComboBox::currentIndexChanged,&dialog,[&](int){refreshPortrait();});
     auto colorRow=[&](const QString& label,QColor& color){
         auto* button=new QPushButton;form->addRow(label,button);
@@ -286,19 +369,29 @@ bool edit(QWidget* parent,std::string& png){
     });
     auto* exportButton=new QPushButton("Export Walk PNG...");form->addRow(exportButton);
     auto* exportFace=new QPushButton("Export Portrait PNG...");form->addRow(exportFace);
-    auto exportImage=[&](bool faceImage){
-        auto path=QFileDialog::getSaveFileName(&dialog,"Export character",faceImage?QStringLiteral("Portrait.png"):QStringLiteral("Character.png"),"PNG (*.png)");if(path.isEmpty())return;
+    auto* exportBattle=new QPushButton("Export Battle PNG...");form->addRow(exportBattle);
+    auto exportImage=[&](int type){
+        auto path=QFileDialog::getSaveFileName(&dialog,"Export character",type==1?QStringLiteral("Portrait.png"):type==2?QStringLiteral("Battler.png"):QStringLiteral("Character.png"),"PNG (*.png)");if(path.isEmpty())return;
         if(!path.endsWith(".png",Qt::CaseInsensitive))path+=".png";
-        try{const auto bytes=faceImage?encodePortrait(d,static_cast<Expression>(expression->currentIndex())):encodeSheet(d);QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)||file.write(bytes.data(),static_cast<qint64>(bytes.size()))!=static_cast<qint64>(bytes.size())||!file.commit())throw std::runtime_error("Cannot write PNG");}
+        try{const auto bytes=type==1?encodePortrait(d,static_cast<Expression>(expression->currentIndex())):type==2?encodeBattleSheet(d):encodeSheet(d);QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)||file.write(bytes.data(),static_cast<qint64>(bytes.size()))!=static_cast<qint64>(bytes.size())||!file.commit())throw std::runtime_error("Cannot write PNG");}
         catch(const std::exception& e){QMessageBox::warning(&dialog,"Export",QString::fromUtf8(e.what()));}
     };
-    QObject::connect(exportButton,&QPushButton::clicked,&dialog,[&]{exportImage(false);});
-    QObject::connect(exportFace,&QPushButton::clicked,&dialog,[&]{exportImage(true);});
+    QObject::connect(exportButton,&QPushButton::clicked,&dialog,[&]{exportImage(0);});
+    QObject::connect(exportFace,&QPushButton::clicked,&dialog,[&]{exportImage(1);});
+    QObject::connect(exportBattle,&QPushButton::clicked,&dialog,[&]{exportImage(2);});
+    auto* applyBattle=new QCheckBox("Also generate actor battle sprite");
+    if(battlePng){form->addRow(applyBattle);applyBattle->setChecked(battlePng->empty());}
+    else{applyBattle->setParent(&dialog);applyBattle->hide();}
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);buttons->button(QDialogButtonBox::Ok)->setText("Apply");root->addWidget(buttons);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
-    try{png=encodeSheet(d);return true;}catch(const std::exception& e){QMessageBox::warning(parent,"Character Generator",QString::fromUtf8(e.what()));return false;}
+    try{
+        auto walk=encodeSheet(d);std::string battle;
+        if(battlePng&&applyBattle->isChecked())battle=encodeBattleSheet(d);
+        png=std::move(walk);if(battlePng&&applyBattle->isChecked())*battlePng=std::move(battle);
+        return true;
+    }catch(const std::exception& e){QMessageBox::warning(parent,"Character Generator",QString::fromUtf8(e.what()));return false;}
 }
 bool smokeTest(){
     Design d;d.body=2;d.hair=3;d.outfit=2;d.accessory=1;d.skin=QColor("#77492f");d.face=2;d.eyeStyle=2;d.mouth=1;
@@ -323,6 +416,17 @@ bool smokeTest(){
     if(!oldBuffer.open(QIODevice::WriteOnly)||!oldSheet.save(&oldBuffer,"PNG"))return false;
     const auto oldDesign=readDesign(std::string(oldBytes.constData(),static_cast<std::size_t>(oldBytes.size())));
     if(!oldDesign||oldDesign->face!=0||oldDesign->eyeStyle!=0||oldDesign->mouth!=0||oldDesign->hair!=3)return false;
+    const auto battlePng=encodeBattleSheet(d);const auto battleImage=renderBattleSheet(d);
+    if(battleImage.size()!=QSize(576,384))return false;
+    auto getBattleFrame=[&](int motion,int col){
+        const auto f=il::sideViewFrame(battlePng,motion,col);return battleImage.copy(f.x,f.y,f.width,f.height);
+    };
+    for(int m=0;m<18;++m)for(int col=0;col<3;++col){
+        const auto frame=getBattleFrame(m,col);bool visible=false;
+        for(int y=0;y<frame.height()&&!visible;++y)for(int x=0;x<frame.width();++x)if(qAlpha(frame.pixel(x,y))){visible=true;break;}
+        if(!visible||qAlpha(frame.pixel(0,0))!=0)return false;
+    }
+    if(getBattleFrame(7,0)==getBattleFrame(7,1)||getBattleFrame(1,1)==getBattleFrame(17,1)||getBattleFrame(3,1)==getBattleFrame(13,1))return false;
     auto changed=d;changed.clothes=Qt::green;
     if(renderSheet(changed)==sheet||readDesign("not png"))return false;
     for(int body=0;body<3;++body)for(int hair=0;hair<5;++hair)for(int outfit=0;outfit<4;++outfit)for(int accessory=0;accessory<4;++accessory){
