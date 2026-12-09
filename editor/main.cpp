@@ -3,6 +3,7 @@
 #include "map_workspace.hpp"
 #include "event_dialog.hpp"
 #include "database_dialog.hpp"
+#include "character_generator.hpp"
 #include <QApplication>
 #include <QMainWindow>
 #include <QMenuBar>
@@ -154,6 +155,10 @@ public:
         auto* game = menuBar()->addMenu("&Game");
         startPosition_=game->addAction("Set Player Start...");
         character_=game->addAction("Import Player Sprite...");
+        generator_=game->addAction("Character Generator...");
+        connect(generator_,&QAction::triggered,this,[this]{
+            if(document_&&il::character::edit(this,document_->characterPng)){dirty_=true;refresh();}
+        });
         party_=game->addAction("Starting Party...");
         encounters_=game->addAction("Map Encounters...");
         audio_=game->addAction("Audio Library...");connect(audio_,&QAction::triggered,this,[this]{editAudio();});
@@ -172,7 +177,7 @@ public:
     // Noninteractive test of the same model and persistence methods used by menus.
     bool smokeTest() {
         QTemporaryDir temp;
-        if (!temp.isValid() || !isVisible() || !centralWidget()) return false;
+        if (!temp.isValid() || !isVisible() || !centralWidget() || !il::character::smokeTest()) return false;
         const auto target = QDir(temp.path()).filePath(QStringLiteral("test.ilproject"));
         try {
             createDocument(QStringLiteral("Smoke test"));
@@ -236,12 +241,15 @@ public:
             if(selectedMap_!=interior) return false;
             document_->events.push_back({1,interior,{2,1},"Door",il::EventTrigger::Action,true,"Hello",il::PlayerStart{1,{3,3}}});
             document_->playerStart=il::PlayerStart{interior,{1,1}};
-            document_->characterPng=makeSheet(96,128);
+            il::character::Design design;design.hair=3;design.clothes=QColor("#357d86");
+            document_->characterPng=il::character::encodeSheet(design);
             writeDocument(target);
             if (dirty_ || path_ != target) return false;
             readDocument(target);
             if(document_->events.size()!=1 || document_->events[0].message!="Hello" || !document_->events[0].transfer)return false;
             if(!document_->playerStart || document_->playerStart->map!=interior || document_->playerStart->cell.x!=1 || document_->characterPng.empty())return false;
+            const auto designReloaded=il::character::readDesign(document_->characterPng);
+            if(!designReloaded||designReloaded->hair!=3||designReloaded->clothes!=QColor("#357d86"))return false;
             if(document_->maps.size()!=1 || document_->maps[0].id!=interior || document_->maps[0].parent!=il::initialMapId || document_->maps[0].grid.width()!=6 || document_->maps[0].grid.tile(1,1,0)!=23 || document_->nextMapId!=copy+1) return false;
             if (dirty_ || document_->project.title != "Smoke test" ||
                 document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3 || document_->properties.flags(il::importedTileBase+1)!=(il::blockAll|il::damageFlag)) return false;
@@ -269,7 +277,7 @@ private:
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
-    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr,*vehicles_=nullptr;
+    QAction *startPosition_=nullptr,*character_=nullptr,*generator_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr,*vehicles_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
@@ -287,6 +295,7 @@ private:
         workspace_->setEvents(open?document_->events:std::vector<il::MapEvent>{},selectedMap_);
         startPosition_->setEnabled(open);
         character_->setEnabled(open);
+        generator_->setEnabled(open);
         party_->setEnabled(open);
         encounters_->setEnabled(open);
         audio_->setEnabled(open);

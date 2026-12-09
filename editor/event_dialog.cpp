@@ -1,4 +1,5 @@
 #include "event_dialog.hpp"
+#include "character_generator.hpp"
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -484,7 +485,8 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     form->addRow("Movement type",movement);
     auto* spriteRow=new QHBoxLayout;auto* preview=new QLabel;preview->setFixedSize(48,48);
     auto* import=new QPushButton("Import NPC PNG");auto* clear=new QPushButton("Clear");
-    spriteRow->addWidget(preview);spriteRow->addWidget(import);spriteRow->addWidget(clear);
+    auto* generate=new QPushButton("Generate...");
+    spriteRow->addWidget(preview);spriteRow->addWidget(import);spriteRow->addWidget(generate);spriteRow->addWidget(clear);
     auto* spriteWidget=new QWidget;spriteWidget->setLayout(spriteRow);form->addRow("Graphic (3 x 4)",spriteWidget);
     auto updateSprite=[&]{
         if(staged.spritePng.empty()){preview->clear();preview->setText("None");return;}
@@ -506,6 +508,7 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
             staged.spritePng=std::move(png);updateSprite();
         }catch(const std::exception& ex){QMessageBox::warning(&dialog,"NPC graphic",QString::fromUtf8(ex.what()));}
     });
+    QObject::connect(generate,&QPushButton::clicked,&dialog,[&]{if(il::character::edit(&dialog,staged.spritePng))updateSprite();});
     QObject::connect(clear,&QPushButton::clicked,&dialog,[&]{staged.spritePng.clear();updateSprite();});
     updateSprite();
     auto* route=new QLineEdit(str(page.route));route->setReadOnly(true);route->setMaxLength(128);
