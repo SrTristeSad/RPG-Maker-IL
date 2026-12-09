@@ -215,7 +215,7 @@ bool editDialogue(QWidget* parent,il::EventCommand& c){
     auto* speed=new QSpinBox;speed->setRange(0,200);speed->setValue(c.dialogue.speed);speed->setSuffix(" ms");form->addRow("Time per character (0 = instant)",speed);
     auto* color=new QComboBox;color->addItems({"White","Yellow","Red","Blue","Green","Gray"});color->setCurrentIndex(c.dialogue.color);form->addRow("Text color",color);
     auto* message=new QPlainTextEdit(str(c.text));layout->addWidget(message,1);
-    layout->addWidget(new QLabel("UTF-8 text; \\V[1] inserts variable 1. Long messages paginate automatically."));
+    layout->addWidget(new QLabel("UTF-8: \\V[1] variable, \\C[1] color, \\I[0] icon. Long messages paginate automatically."));
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
         if(message->toPlainText().toUtf8().size()>1024||speaker->text().toUtf8().size()>128){QMessageBox::warning(&dialog,"Show Text","Message or speaker is too long.");return;}

@@ -288,7 +288,7 @@ void EventSequence::advance(){
         const auto& c=commands_[cursor_++];
         switch(c.kind){
             case CommandKind::Text:
-                dialogue=c.dialogue;message=expandDialogue(c.text,[&](int id){return gameState().variables[id];});++messageSerial;break;
+                dialogue=c.dialogue;message=expandDialogue(c.text,[&](int id){return gameState().variables[id];},true);++messageSerial;break;
             case CommandKind::Transfer:transfer=c.target;break;
             case CommandKind::Switch:if(validIndex(c.index))gameState().switches[c.index]=c.value!=0;break;
             case CommandKind::SetVariable:if(validIndex(c.index))gameState().variables[c.index]=std::clamp(c.value,-maxGameNumber,maxGameNumber);break;

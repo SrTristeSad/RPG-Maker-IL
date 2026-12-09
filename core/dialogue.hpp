@@ -2,6 +2,7 @@
 #include <string>
 #include <functional>
 #include <string_view>
+#include <vector>
 namespace il {
 struct DialogueOptions {
     std::string speaker;
@@ -12,5 +13,7 @@ struct DialogueOptions {
 };
 bool validDialogue(const DialogueOptions&) noexcept;
 // Expand variable escapes, preserving all other UTF-8 bytes and unknown escapes.
-std::string expandDialogue(std::string_view,const std::function<int(int)>&);
+std::string expandDialogue(std::string_view,const std::function<int(int)>&,bool preserveEscapes=false);
+struct DialogueRun {std::string text;int color=0,icon=-1;};
+std::vector<DialogueRun> formatDialogue(std::string_view,int baseColor);
 }

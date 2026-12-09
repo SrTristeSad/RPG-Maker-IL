@@ -1,11 +1,12 @@
 #pragma once
 #include "events.hpp"
+#include "database.hpp"
 #include <SDL3/SDL.h>
 #include <memory>
 namespace il {
 class DialogueWindow {
 public:
-    DialogueWindow();
+    explicit DialogueWindow(const SystemSettings&,const PictureLibrary&);
     ~DialogueWindow();
     void sync(const EventSequence&,int elapsedMs);
     // True means input was consumed by reveal or page advance.

@@ -1,3 +1,4 @@
+#include <QFontComboBox>
 #include "player.hpp"
 #include "database_dialog.hpp"
 #include "event_dialog.hpp"
@@ -504,6 +505,19 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
     form2->addRow("Enable random encounters",encounters);form2->addRow("Show enemy HP gauges",hp);
     auto* agility=new QCheckBox;agility->setChecked(staged.system.agilityOrder);form2->addRow("Agility-based turn order",agility);
     tabs->addTab(system2,"System 2");
+    auto* appearance=new QWidget;auto* styleForm=new QFormLayout(appearance);
+    auto* fontFamily=new QFontComboBox;fontFamily->setEditable(true);fontFamily->setEditText(str(staged.system.dialogueFont));styleForm->addRow("Dialogue font",fontFamily);
+    auto* fontPx=number(16,28,staged.system.dialogueFontPx);styleForm->addRow("Font size (px)",fontPx);
+    auto* skin=new QComboBox;auto* icons=new QComboBox;skin->addItem("Default",0);icons->addItem("(None)",0);
+    for(const auto& picture:document.pictures){
+        const auto size=il::pngImageSize(picture.png);const auto name=QStringLiteral("%1: %2").arg(picture.id).arg(str(picture.name));
+        if(size.width==192 && size.height==192)skin->addItem(name,picture.id);
+        if(size.width==512 && size.height>=32 && size.height%32==0)icons->addItem(name,picture.id);
+    }
+    skin->setCurrentIndex(std::max(0,skin->findData(staged.system.windowskin)));icons->setCurrentIndex(std::max(0,icons->findData(staged.system.iconset)));
+    styleForm->addRow("Window skin",skin);styleForm->addRow("Icon sheet",icons);
+    auto* styleNote=new QLabel("Import PNGs into Game > Picture Library first. Windowskin: 192 x 192. Icon sheet: 512 pixels wide, 32 x 32 cells. Dialogue escapes: \\C[0-31] color, \\I[n] icon.");styleNote->setWordWrap(true);styleForm->addRow(styleNote);
+    tabs->addTab(appearance,"Appearance");
     auto editType=[](QWidget* parent,il::TypeRecord& type,const il::Database&){
         QDialog sub(parent);sub.setWindowTitle("Type");auto* layout=new QVBoxLayout(&sub);
         auto* name=new QLineEdit(str(type.name));name->setMaxLength(128);layout->addWidget(name);
@@ -525,12 +539,13 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
         auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();next.system.agilityOrder=agility->isChecked();next.system.sideView=sideView->isChecked();next.system.showFollowers=followers->isChecked();next.system.battlebackPng=background;
+        next.system.dialogueFont=utf8(fontFamily->currentText().trimmed());next.system.dialogueFontPx=fontPx->value();next.system.windowskin=skin->currentData().toInt();next.system.iconset=icons->currentData().toInt();
         for(std::size_t i=0;i<entries.size();++i)next.system.terms[i]=utf8(entries[i]->text().trimmed());
         try{il::validateDatabase(next);auto candidate=document;candidate.database=next;candidate.commonEvents=common;candidate.properties=properties;
             il::validateEvents(candidate.events,il::mapInfos(candidate),candidate.commonEvents);il::validateRpgReferences(candidate);}
         catch(const std::exception& error){QMessageBox::warning(&dialog,"Database",QString::fromUtf8(error.what()));return;}
         changed=changed || next.system.startingGold!=staged.system.startingGold || next.system.encountersEnabled!=staged.system.encountersEnabled ||
-            next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.agilityOrder!=staged.system.agilityOrder || next.system.sideView!=staged.system.sideView || next.system.showFollowers!=staged.system.showFollowers || next.system.battlebackPng!=staged.system.battlebackPng || next.system.terms!=staged.system.terms;
+            next.system.showEnemyHP!=staged.system.showEnemyHP || next.system.agilityOrder!=staged.system.agilityOrder || next.system.sideView!=staged.system.sideView || next.system.showFollowers!=staged.system.showFollowers || next.system.battlebackPng!=staged.system.battlebackPng || next.system.terms!=staged.system.terms || next.system.dialogueFont!=staged.system.dialogueFont || next.system.dialogueFontPx!=staged.system.dialogueFontPx || next.system.windowskin!=staged.system.windowskin || next.system.iconset!=staged.system.iconset;
         staged=std::move(next);dialog.accept();
     });
     if(dialog.exec()!=QDialog::Accepted || !changed)return false;

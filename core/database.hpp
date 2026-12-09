@@ -140,6 +140,8 @@ struct SystemSettings {
     std::array<std::string,static_cast<std::size_t>(Term::Count)> terms{
         "Lv","HP","MP","TP","Attack","Guard","Skill","Item","Gold","Round","(none)"};
     bool showFollowers=true;
+    std::string dialogueFont="Segoe UI";
+    int dialogueFontPx=20,windowskin=0,iconset=0;
 };
 struct TypeRecord {RecordId id=0;std::string name;};
 struct AnimationRecord {

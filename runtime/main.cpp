@@ -721,7 +721,7 @@ int main(int argc,char** argv){
             if(c.kind==il::CommandKind::ChangeFollowers)followers.setVisible(c.value!=0);
             else if(player)followers.gather(*player,partyOrder());
         };
-        il::DialogueWindow dialogueWindow;
+        il::DialogueWindow dialogueWindow(document.database.system,document.pictures);
         il::ScreenEffects screenEffects;
         il::MapVisuals mapVisuals;std::map<il::RecordId,TexturePtr> mapAnimationTextures;
         il::Pictures pictures;std::map<int,TexturePtr> pictureTextures;

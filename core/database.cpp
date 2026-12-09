@@ -75,6 +75,9 @@ void validateDatabase(const Database& db){
     }
     for(const auto& s:db.skills)if(s.animationId && !findAnimation(db,s.animationId))throw std::invalid_argument("Missing skill animation");
     validateRecords(db.elements);validateRecords(db.weaponTypes);validateRecords(db.armorTypes);
+    if(db.system.dialogueFont.empty() || db.system.dialogueFont.size()>128 || db.system.dialogueFont.find_first_of("\r\n")!=std::string::npos ||
+       db.system.dialogueFontPx<16 || db.system.dialogueFontPx>28 || db.system.windowskin<0 || db.system.windowskin>999 || db.system.iconset<0 || db.system.iconset>999)
+        throw std::invalid_argument("Invalid dialogue style");
     if(!bounded(db.system.startingGold,maxReward))throw std::invalid_argument("Invalid starting gold");
     for(const auto& text:db.system.terms)
         if(text.empty() || text.size()>64 || text.find_first_of("\r\n\t")!=std::string::npos)

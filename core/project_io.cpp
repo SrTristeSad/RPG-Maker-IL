@@ -291,7 +291,7 @@ std::string encodeProject(const ProjectDocument& d) {
     };
     root["database"]["types"]=Json{{"elements",encodeTypes(d.database.elements)},{"weapons",encodeTypes(d.database.weaponTypes)},{"armors",encodeTypes(d.database.armorTypes)}};
     root["database"]["system"]=Json{{"startingGold",d.database.system.startingGold},{"encountersEnabled",d.database.system.encountersEnabled},
-        {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"sideView",d.database.system.sideView},{"battlebackPng",toHex(d.database.system.battlebackPng)},{"terms",d.database.system.terms},{"showFollowers",d.database.system.showFollowers}};
+        {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"sideView",d.database.system.sideView},{"battlebackPng",toHex(d.database.system.battlebackPng)},{"terms",d.database.system.terms},{"showFollowers",d.database.system.showFollowers},{"dialogueFont",d.database.system.dialogueFont},{"dialogueFontPx",d.database.system.dialogueFontPx},{"windowskin",d.database.system.windowskin},{"iconset",d.database.system.iconset}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -598,6 +598,10 @@ ProjectDocument decodeProject(std::string_view text) {
             const auto& system=db.at("system");auto& settings=result.database.system;
             settings.startingGold=number(system,"startingGold",maxReward);
             if(system.contains("showFollowers"))settings.showFollowers=system.at("showFollowers").get<bool>();
+            if(system.contains("dialogueFont"))settings.dialogueFont=system.at("dialogueFont").get<std::string>();
+            if(system.contains("dialogueFontPx"))settings.dialogueFontPx=static_cast<int>(integer(system.at("dialogueFontPx"),28));
+            if(system.contains("windowskin"))settings.windowskin=static_cast<int>(integer(system.at("windowskin"),999));
+            if(system.contains("iconset"))settings.iconset=static_cast<int>(integer(system.at("iconset"),999));
             settings.encountersEnabled=system.at("encountersEnabled").get<bool>();
             settings.showEnemyHP=system.at("showEnemyHP").get<bool>();
             if(system.contains("agilityOrder"))settings.agilityOrder=system.at("agilityOrder").get<bool>();
@@ -679,6 +683,17 @@ void validateRpgReferences(const ProjectDocument& document){
     validateEncounters(document.encounters,mapInfos(document),document.database);
     validateAudio(document.audio);
     validatePictures(document.pictures);
+    if(document.database.system.windowskin){
+        const auto* skin=findPicture(document.pictures,document.database.system.windowskin);
+        if(!skin)throw std::invalid_argument("Missing windowskin picture");
+        const auto size=pngImageSize(skin->png);if(size.width!=192||size.height!=192)throw std::invalid_argument("Windowskin must be 192 x 192 PNG");
+    }
+    if(document.database.system.iconset){
+        const auto* icons=findPicture(document.pictures,document.database.system.iconset);
+        if(!icons)throw std::invalid_argument("Missing iconset picture");
+        const auto size=pngImageSize(icons->png);
+        if(size.width!=512||size.height<32||size.height%32)throw std::invalid_argument("Iconset must be 512 pixels wide, with 32-pixel rows");
+    }
     validateVehicles(document.vehicles,mapInfos(document));
     const auto check=[&](const std::vector<EventCommand>& commands){
         for(const auto& c:commands){
