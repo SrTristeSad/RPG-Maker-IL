@@ -178,5 +178,46 @@ int main(){
     repeated[0].commands={{CommandKind::BreakLoop}};
     loopEvent.pages[0].commands={{CommandKind::Loop},{CommandKind::CallCommon,"",{},1},{CommandKind::RepeatAbove}};
     rejected=false;try{validateEvents({loopEvent},maps,repeated);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    // Labels are local to the current definition and backwards jumps yield.
+    MapEvent flow{91,1,{0,0},"Flow"};EventPage flowPage;
+    flowPage.commands={{CommandKind::JumpLabel,"start"},{CommandKind::AddVariable,"",{},1,99},
+        {CommandKind::Label,"start"},{CommandKind::AddVariable,"",{},1,1},
+        {CommandKind::IfVariable,"",{},1,3},{CommandKind::ExitEvent},{CommandKind::End},
+        {CommandKind::JumpLabel,"start"},{CommandKind::AddVariable,"",{},1,99}};
+    flow.pages={flowPage};validateEvents({flow},maps);
+    EventSequence labelSeq;labelSeq.begin(flow);CHECK(labelSeq.active()&&labelSeq.state.variables[1]==1);
+    labelSeq.tick(16);CHECK(labelSeq.active()&&labelSeq.state.variables[1]==2);
+    labelSeq.tick(16);CHECK(!labelSeq.active()&&labelSeq.state.variables[1]==3);
+    CommonEvents scoped{{1,"Child",{{CommandKind::JumpLabel,"done"},{CommandKind::AddVariable,"",{},2,99},
+        {CommandKind::Label,"done"},{CommandKind::AddVariable,"",{},2,1},{CommandKind::ExitEvent},
+        {CommandKind::AddVariable,"",{},2,99}}},
+        {2,"Parent",{{CommandKind::CallCommon,"",{},1},{CommandKind::AddVariable,"",{},3,1},{CommandKind::ExitEvent},
+        {CommandKind::AddVariable,"",{},3,99}}}};
+    flow.pages[0].commands={{CommandKind::Label,"done"},{CommandKind::CallCommon,"",{},2},
+        {CommandKind::CallCommon,"",{},2},{CommandKind::AddVariable,"",{},4,1}};
+    validateEvents({flow},maps,scoped);
+    EventSequence scopedSeq(nullptr,&scoped);scopedSeq.begin(flow);
+    CHECK(!scopedSeq.active()&&scopedSeq.state.variables[2]==2&&scopedSeq.state.variables[3]==2&&scopedSeq.state.variables[4]==1);
+    // A jump over a common call skips all of its expanded commands.
+    flow.pages[0].commands={{CommandKind::JumpLabel,"done"},{CommandKind::CallCommon,"",{},2},
+        {CommandKind::Label,"done"},{CommandKind::AddVariable,"",{},4,1}};
+    validateEvents({flow},maps,scoped);scopedSeq.reset();scopedSeq.begin(flow);
+    CHECK(!scopedSeq.active()&&scopedSeq.state.variables[2]==0&&scopedSeq.state.variables[4]==1);
+    flow.pages[0].trigger=EventTrigger::Parallel;
+    flow.pages[0].commands={{CommandKind::Label,"again"},{CommandKind::JumpLabel,"again"}};
+    validateEvents({flow},maps);labelSeq.begin(flow);CHECK(labelSeq.active());
+    for(int frame=0;frame<10;++frame)labelSeq.tick(16);
+    CHECK(labelSeq.active());labelSeq.reset();
+    for(const auto& commands:std::vector<std::vector<EventCommand>>{
+        {{CommandKind::JumpLabel,"missing"}},{{CommandKind::Label,""}},{{CommandKind::Label," "}},
+        {{CommandKind::Label,"same"},{CommandKind::Label,"same"}},
+        {{CommandKind::Label,"Case"},{CommandKind::JumpLabel,"case"}},
+        {{CommandKind::Label,"bad\nlabel"}}}){
+        flow.pages[0].commands=commands;rejected=false;
+        try{validateEvents({flow},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    }
+    scoped[0].commands={{CommandKind::JumpLabel,"outside"}};
+    flow.pages[0].commands={{CommandKind::Label,"outside"},{CommandKind::CallCommon,"",{},1}};
+    rejected=false;try{validateEvents({flow},maps,scoped);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }

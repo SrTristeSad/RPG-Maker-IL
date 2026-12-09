@@ -71,6 +71,9 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::Loop:return "Loop";
         case il::CommandKind::BreakLoop:return "Break Loop";
         case il::CommandKind::RepeatAbove:return "Repeat Above";
+        case il::CommandKind::ExitEvent:return "Exit Event Processing";
+        case il::CommandKind::Label:return "Label: "+str(c.text);
+        case il::CommandKind::JumpLabel:return "Jump to Label: "+str(c.text);
         case il::CommandKind::Wait:return QStringLiteral("Wait %1 ms").arg(c.value);
         case il::CommandKind::Choice:return QStringLiteral("Show Choices -> Variable %1").arg(c.index);
     }
@@ -236,7 +239,7 @@ bool editDialogue(QWidget* parent,il::EventCommand& c){
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item","Loop","Break Loop","Repeat Above"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item","Loop","Break Loop","Repeat Above","Exit Event Processing","Label","Jump to Label"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -270,6 +273,9 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
         }
         if(k>=38 && k<=42){index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
         if(k>=43){text->setEnabled(false);index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
+        if(k==static_cast<int>(il::CommandKind::Label)||k==static_cast<int>(il::CommandKind::JumpLabel)){
+            text->setEnabled(true);text->setPlaceholderText("Case-sensitive label name (1-64 UTF-8 bytes)");
+        }
         if(k==48){value->setEnabled(true);value->setRange(0,1);value->setToolTip("0 hide, 1 show");}
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
@@ -287,7 +293,16 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
     if(kind->currentIndex()>=static_cast<int>(il::CommandKind::Loop)){
-        c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());return true;
+        il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
+        if(next.kind==il::CommandKind::Label||next.kind==il::CommandKind::JumpLabel){
+            const auto name=text->toPlainText();
+            next.text=name.toUtf8().toStdString();
+            if(name.trimmed().isEmpty()||next.text.size()>64||
+                std::any_of(next.text.begin(),next.text.end(),[](unsigned char ch){return ch<32||ch==127;})){
+                QMessageBox::warning(parent,"Invalid label","Enter a single label name of 1-64 UTF-8 bytes.");return false;
+            }
+        }
+        c=std::move(next);return true;
     }
     if(kind->currentIndex()>=50){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());next.index=1;next.value=next.kind==il::CommandKind::NameInput?12:3;

@@ -73,6 +73,9 @@ int main() {
     doc.events[0].pages[0].commands.push_back({il::CommandKind::Loop});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::BreakLoop});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::RepeatAbove});
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::JumpLabel,"finish"});
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::Label,"finish"});
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::ExitEvent});
     doc.commonEvents[0].commands.push_back({il::CommandKind::Script,"game.set_switch(1,true)"});
     doc.database.classes.push_back({1,"Warrior"});
     doc.database.actors.push_back({1,"Hero","Knight","Profile",1,2,99});
@@ -107,9 +110,12 @@ int main() {
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
     const auto& loopCommands=decoded.events[0].pages[0].commands;
-    CHECK(loopCommands[loopCommands.size()-3].kind==il::CommandKind::Loop);
-    CHECK(loopCommands[loopCommands.size()-2].kind==il::CommandKind::BreakLoop);
-    CHECK(loopCommands.back().kind==il::CommandKind::RepeatAbove);
+    CHECK(loopCommands[loopCommands.size()-6].kind==il::CommandKind::Loop);
+    CHECK(loopCommands[loopCommands.size()-5].kind==il::CommandKind::BreakLoop);
+    CHECK(loopCommands[loopCommands.size()-4].kind==il::CommandKind::RepeatAbove);
+    CHECK(loopCommands[loopCommands.size()-3].kind==il::CommandKind::JumpLabel&&loopCommands[loopCommands.size()-3].text=="finish");
+    CHECK(loopCommands[loopCommands.size()-2].kind==il::CommandKind::Label&&loopCommands[loopCommands.size()-2].text=="finish");
+    CHECK(loopCommands.back().kind==il::CommandKind::ExitEvent);
     CHECK(decoded.sheets==doc.sheets);
     CHECK(decoded.database.actors[0].battleSpritePng==sv&&decoded.database.enemies[0].battleSpritePng==header&&decoded.database.system.sideView&&decoded.database.system.battlebackPng==header);
     const auto motion=il::sideViewFrame(sv,17,2);CHECK(motion.x==80&&motion.y==50&&motion.width==10&&motion.height==10);
@@ -139,7 +145,7 @@ int main() {
     CHECK(decoded.commonEvents[0].commands[1].kind==il::CommandKind::Script && decoded.commonEvents[0].commands[1].text=="game.set_switch(1,true)");
     CHECK(decoded.commonEvents.size()==1 && decoded.commonEvents[0].name=="Shared" && decoded.commonEvents[0].commands[0].value==2);
     CHECK(decoded.events[0].pages[0].movement==il::NpcMovement::Approach && decoded.events[0].pages[0].route=="RDLU" && decoded.events[0].pages[0].routeInterval==400 && !decoded.events[0].pages[0].repeatRoute && decoded.events[0].pages[0].skipBlocked);
-    CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands.back().kind==il::CommandKind::CallCommon && decoded.events[0].pages[0].commands[2].value==-5);
+    CHECK(decoded.events[0].pages.size()==1 && decoded.events[0].pages[0].switchId==3 && decoded.events[0].pages[0].variableMin==-10 && decoded.events[0].pages[0].selfSwitch==2 && decoded.events[0].pages[0].commands[5].kind==il::CommandKind::CallCommon && decoded.events[0].pages[0].commands[2].value==-5);
     CHECK(decoded.events.size()==1 && decoded.events[0].message=="Hello" && decoded.events[0].transfer && decoded.events[0].transfer->map==1);
     CHECK(decoded.playerStart && decoded.playerStart->map==2 && decoded.playerStart->cell.x==2 && decoded.playerStart->cell.y==3);
     CHECK(decoded.characterPng==doc.characterPng);

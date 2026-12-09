@@ -11,15 +11,30 @@ bool validIndex(int index){return index>=1 && index<=maxGameValues;}
 bool validNumber(int value){return value>=-maxGameNumber && value<=maxGameNumber;}
 bool validTrigger(EventTrigger trigger){return trigger==EventTrigger::Action || trigger==EventTrigger::Touch || trigger==EventTrigger::Autorun || trigger==EventTrigger::Parallel;}
 bool isIf(CommandKind k){return k==CommandKind::IfSwitch || k==CommandKind::IfVariable || k==CommandKind::IfVariableEqual;}
-// Precompute structured branch/loop targets; no runtime scans or cross-block jumps.
+// Precompute structured branch/loop and label targets within a single command list.
 std::vector<std::size_t> flowTargets(const std::vector<EventCommand>& commands){
     const auto n=commands.size();
     std::vector<std::size_t> targets(n,n);
     struct Block{CommandKind kind;std::size_t start,otherwise;std::vector<std::size_t> breaks;};
     std::vector<Block> stack;
+    std::map<std::string,std::size_t> labels;
+    for(std::size_t i=0;i<n;++i){
+        const auto& c=commands[i];
+        if(c.kind==CommandKind::Label||c.kind==CommandKind::JumpLabel){
+            if(c.text.empty()||c.text.size()>64||c.text.find_first_not_of(" \t")==std::string::npos||
+                std::any_of(c.text.begin(),c.text.end(),[](unsigned char ch){return ch<32||ch==127;}))
+                throw std::invalid_argument("Label must contain 1-64 bytes and no control characters");
+            if(c.kind==CommandKind::Label&&!labels.emplace(c.text,i+1).second)
+                throw std::invalid_argument("Duplicate event label: "+c.text);
+        }
+    }
     for(std::size_t i=0;i<n;++i){
         const auto kind=commands[i].kind;
-        if(isIf(kind)||kind==CommandKind::Loop)stack.push_back({kind,i,n,{}});
+        if(kind==CommandKind::JumpLabel){
+            const auto found=labels.find(commands[i].text);
+            if(found==labels.end())throw std::invalid_argument("Unknown event label: "+commands[i].text);
+            targets[i]=found->second;
+        }else if(isIf(kind)||kind==CommandKind::Loop)stack.push_back({kind,i,n,{}});
         else if(kind==CommandKind::Else){
             if(stack.empty()||!isIf(stack.back().kind)||stack.back().otherwise!=n)
                 throw std::invalid_argument("Unexpected ELSE");
@@ -77,10 +92,19 @@ const CommonEvent* findCommon(const CommonEvents& common,int id){
     for(const auto& e:common)if(e.id==id)return &e;
     return nullptr;
 }
-// Expansion preserves balanced command blocks and the caller's event context.
+// Each common call gets its own translated targets, even when called repeatedly.
+// An Exit Event command ends only its current definition, not the caller.
+struct ExpandedCommands {
+    std::vector<EventCommand> commands;
+    std::vector<std::size_t> targets;
+};
 void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& common,
-                    std::vector<EventCommand>& output,std::vector<int>& stack,bool parallel,std::size_t& visits){
-    for(const auto& command:source){
+                    ExpandedCommands& output,std::vector<int>& stack,bool parallel,std::size_t& visits){
+    const auto localTargets=flowTargets(source);
+    std::vector<std::size_t> offsets(source.size()+1);
+    for(std::size_t i=0;i<source.size();++i){
+        offsets[i]=output.commands.size();
+        const auto& command=source[i];
         if(++visits>maxExpandedCommands*2)throw std::invalid_argument("Common event expansion work limit exceeded");
         if(command.kind==CommandKind::CallCommon){
             const auto* target=findCommon(common,command.index);
@@ -91,13 +115,19 @@ void expandCommands(const std::vector<EventCommand>& source,const CommonEvents& 
         }else{
             if(parallel && foregroundOnly(command.kind))
                 throw std::invalid_argument("Parallel common calls cannot show text, choices or transfer");
-            if(output.size()>=maxExpandedCommands)throw std::invalid_argument("Expanded event command limit exceeded");
-            output.push_back(command);
+            if(output.commands.size()>=maxExpandedCommands)throw std::invalid_argument("Expanded event command limit exceeded");
+            output.commands.push_back(command);
+            output.targets.push_back(0);
         }
     }
+    offsets.back()=output.commands.size();
+    for(std::size_t i=0;i<source.size();++i){
+        if(source[i].kind!=CommandKind::CallCommon)
+            output.targets[offsets[i]]=offsets[localTargets[i]];
+    }
 }
-std::vector<EventCommand> expanded(const std::vector<EventCommand>& source,const CommonEvents& common,bool parallel=false){
-    std::vector<EventCommand> output;std::vector<int> stack;
+ExpandedCommands expanded(const std::vector<EventCommand>& source,const CommonEvents& common,bool parallel=false){
+    ExpandedCommands output;std::vector<int> stack;
     std::size_t visits=0;
     expandCommands(source,common,output,stack,parallel,visits);return output;
 }
@@ -164,7 +194,8 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Wait:if(command.value<1 || command.value>60000)throw std::invalid_argument("Wait must be 1-60000 ms");break;
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:case CommandKind::End:case CommandKind::Loop:
-                    case CommandKind::BreakLoop:case CommandKind::RepeatAbove:break;
+                    case CommandKind::BreakLoop:case CommandKind::RepeatAbove:
+                    case CommandKind::ExitEvent:case CommandKind::Label:case CommandKind::JumpLabel:break;
                     case CommandKind::InputNumber:
                         if(!validIndex(command.index)||command.value<1||command.value>9)throw std::invalid_argument("Invalid number input");break;
                     case CommandKind::NameInput:
@@ -302,8 +333,10 @@ void EventSequence::begin(const MapEvent& event) {
     if(event.pages.empty())commands_=legacyPage(event).commands;
     else if(const auto* page=activePage(event,gameState()))commands_=page->commands;
     else return;
-    commands_=expanded(commands_,common_?*common_:CommonEvents{});
-    flowTargets_=flowTargets(commands_);
+    static const CommonEvents emptyCommon;
+    auto program=expanded(commands_,common_?*common_:emptyCommon);
+    commands_=std::move(program.commands);
+    flowTargets_=std::move(program.targets);
     event_=event.id;cursor_=0;advance();
 }
 bool EventSequence::choose(std::size_t index){
@@ -336,10 +369,13 @@ void EventSequence::advance(){
             case CommandKind::IfSwitch:if(!validIndex(c.index) || gameState().switches[c.index]!=(c.value!=0))cursor_=flowTargets_[at];break;
             case CommandKind::IfVariable:if(!validIndex(c.index) || gameState().variables[c.index]<c.value)cursor_=flowTargets_[at];break;
             case CommandKind::IfVariableEqual:if(!validIndex(c.index) || gameState().variables[c.index]!=c.value)cursor_=flowTargets_[at];break;
-            case CommandKind::Else:case CommandKind::BreakLoop:cursor_=flowTargets_[at];break;
-            case CommandKind::End:case CommandKind::Loop:break;
-            // Yield on every backward jump, including an intentionally empty loop.
+            case CommandKind::Else:case CommandKind::BreakLoop:case CommandKind::ExitEvent:
+                cursor_=flowTargets_[at];break;
+            case CommandKind::End:case CommandKind::Loop:case CommandKind::Label:break;
+            // Yield on every backward jump, including a label that jumps to itself.
             case CommandKind::RepeatAbove:cursor_=flowTargets_[at];return;
+            case CommandKind::JumpLabel:
+                cursor_=flowTargets_[at];if(cursor_<=at)return;break;
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
