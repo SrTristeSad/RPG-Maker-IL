@@ -18,7 +18,7 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers, InputNumber, NameInput, SelectItem };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers, InputNumber, NameInput, SelectItem, Loop, BreakLoop, RepeatAbove };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -143,6 +143,6 @@ private:
     std::size_t cursor_=0;
     EventId event_=0;
     int choiceVariable_=0;
-    void skipBranch(bool allowElse);
+    std::vector<std::size_t> flowTargets_;
 };
 }

@@ -68,6 +68,9 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::Script:return "Run Lua Script: "+str(c.text).left(64);
         case il::CommandKind::Else:return "ELSE";
         case il::CommandKind::End:return "END";
+        case il::CommandKind::Loop:return "Loop";
+        case il::CommandKind::BreakLoop:return "Break Loop";
+        case il::CommandKind::RepeatAbove:return "Repeat Above";
         case il::CommandKind::Wait:return QStringLiteral("Wait %1 ms").arg(c.value);
         case il::CommandKind::Choice:return QStringLiteral("Show Choices -> Variable %1").arg(c.index);
     }
@@ -233,7 +236,7 @@ bool editDialogue(QWidget* parent,il::EventCommand& c){
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item","Loop","Break Loop","Repeat Above"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -283,6 +286,9 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    if(kind->currentIndex()>=static_cast<int>(il::CommandKind::Loop)){
+        c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());return true;
+    }
     if(kind->currentIndex()>=50){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());next.index=1;next.value=next.kind==il::CommandKind::NameInput?12:3;
         if(c.kind==next.kind)next=c;

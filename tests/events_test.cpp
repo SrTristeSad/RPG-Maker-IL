@@ -133,5 +133,50 @@ int main(){
     try{validateEvents({control},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     battleSeq.dismissMessage();encounter.pages[0].commands[0].extra=1;battleSeq.begin(encounter);
     CHECK(battleSeq.battleRequest&&battleSeq.battleRequest->allowEscape&&battleSeq.finishBattle(3)&&battleSeq.state.variables[10]==3);
+    MapEvent loopEvent{90,1,{0,0},"Nested loops"};EventPage loopPage;
+    loopPage.commands={
+        {CommandKind::Loop},{CommandKind::AddVariable,"",{},1,1},
+        {CommandKind::SetVariable,"",{},2,0},{CommandKind::Loop},
+        {CommandKind::AddVariable,"",{},2,1},
+        {CommandKind::IfVariable,"",{},2,2},{CommandKind::BreakLoop},{CommandKind::End},
+        {CommandKind::RepeatAbove},{CommandKind::AddVariable,"",{},3,1},
+        {CommandKind::IfVariable,"",{},1,3},{CommandKind::BreakLoop},{CommandKind::End},
+        {CommandKind::RepeatAbove},{CommandKind::Text,"Loops finished"}};
+    loopEvent.pages={loopPage};validateEvents({loopEvent},maps);
+    EventSequence looping;looping.begin(loopEvent);
+    for(int frame=0;frame<20&&looping.message.empty();++frame)looping.tick(16);
+    CHECK(looping.message=="Loops finished"&&looping.state.variables[1]==3&&looping.state.variables[2]==2&&looping.state.variables[3]==3);
+    looping.dismissMessage();CHECK(!looping.active());
+    // A loop can wait and then observe a changed switch without blocking the caller.
+    loopEvent.pages[0].commands={{CommandKind::Loop},{CommandKind::IfSwitch,"",{},1,1},
+        {CommandKind::BreakLoop},{CommandKind::End},{CommandKind::Wait,"",{},1,100},{CommandKind::RepeatAbove}};
+    loopEvent.pages[0].trigger=EventTrigger::Parallel;validateEvents({loopEvent},maps);
+    EventSequence waiting;waiting.begin(loopEvent);CHECK(waiting.waitMs==100);
+    waiting.state.switches[1]=true;waiting.tick(100);CHECK(waiting.active());waiting.tick(16);CHECK(!waiting.active());
+    // Empty infinite loops yield, and false IF branches skip entire nested loops.
+    loopEvent.pages[0].commands={{CommandKind::Loop},{CommandKind::RepeatAbove}};
+    validateEvents({loopEvent},maps);EventSequence empty;empty.begin(loopEvent);CHECK(empty.active());
+    for(int frame=0;frame<10;++frame)empty.tick(16);
+    CHECK(empty.active());empty.reset();CHECK(!empty.active());
+    loopEvent.pages[0].commands={{CommandKind::IfSwitch,"",{},1,1},{CommandKind::Loop},{CommandKind::RepeatAbove},
+        {CommandKind::Else},{CommandKind::AddVariable,"",{},1,9},{CommandKind::End}};
+    validateEvents({loopEvent},maps);empty.begin(loopEvent);CHECK(!empty.active()&&empty.state.variables[1]==9);
+    // Common calls have their own balanced loop blocks, even when expanded repeatedly.
+    CommonEvents repeated{{1,"Local loop",{{CommandKind::Loop},{CommandKind::AddVariable,"",{},4,1},
+        {CommandKind::BreakLoop},{CommandKind::RepeatAbove}}}};
+    loopEvent.pages[0].commands={{CommandKind::CallCommon,"",{},1},{CommandKind::CallCommon,"",{},1}};
+    validateEvents({loopEvent},maps,repeated);EventSequence commonLoops(nullptr,&repeated);commonLoops.begin(loopEvent);
+    CHECK(!commonLoops.active()&&commonLoops.state.variables[4]==2);
+    for(const auto& commands:std::vector<std::vector<EventCommand>>{
+        {{CommandKind::BreakLoop}},{{CommandKind::Loop}},{{CommandKind::RepeatAbove}},
+        {{CommandKind::Loop},{CommandKind::IfSwitch,"",{},1,1},{CommandKind::RepeatAbove},{CommandKind::End}},
+        {{CommandKind::IfSwitch,"",{},1,1},{CommandKind::Loop},{CommandKind::End},{CommandKind::RepeatAbove}}}){
+        loopEvent.pages[0].commands=commands;rejected=false;
+        try{validateEvents({loopEvent},maps);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    }
+    // A common event cannot break a caller's loop.
+    repeated[0].commands={{CommandKind::BreakLoop}};
+    loopEvent.pages[0].commands={{CommandKind::Loop},{CommandKind::CallCommon,"",{},1},{CommandKind::RepeatAbove}};
+    rejected=false;try{validateEvents({loopEvent},maps,repeated);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
     std::cout<<"Event tests passed\n";
 }

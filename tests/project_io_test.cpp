@@ -70,6 +70,9 @@ int main() {
     doc.events[0].pages.push_back(page);
     doc.commonEvents.push_back({1,"Shared",{{il::CommandKind::AddVariable,"",{},3,2}}});
     doc.events[0].pages[0].commands.push_back({il::CommandKind::CallCommon,"",{},1});
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::Loop});
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::BreakLoop});
+    doc.events[0].pages[0].commands.push_back({il::CommandKind::RepeatAbove});
     doc.commonEvents[0].commands.push_back({il::CommandKind::Script,"game.set_switch(1,true)"});
     doc.database.classes.push_back({1,"Warrior"});
     doc.database.actors.push_back({1,"Hero","Knight","Profile",1,2,99});
@@ -103,6 +106,10 @@ int main() {
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
     CHECK(decoded.project.title==doc.project.title);
+    const auto& loopCommands=decoded.events[0].pages[0].commands;
+    CHECK(loopCommands[loopCommands.size()-3].kind==il::CommandKind::Loop);
+    CHECK(loopCommands[loopCommands.size()-2].kind==il::CommandKind::BreakLoop);
+    CHECK(loopCommands.back().kind==il::CommandKind::RepeatAbove);
     CHECK(decoded.sheets==doc.sheets);
     CHECK(decoded.database.actors[0].battleSpritePng==sv&&decoded.database.enemies[0].battleSpritePng==header&&decoded.database.system.sideView&&decoded.database.system.battlebackPng==header);
     const auto motion=il::sideViewFrame(sv,17,2);CHECK(motion.x==80&&motion.y==50&&motion.width==10&&motion.height==10);
