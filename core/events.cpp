@@ -129,6 +129,19 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::ScrollMap:case CommandKind::ReturnCamera:
+                        if(command.effectMs<0||command.effectMs>60000||command.extra<0||command.extra>1||
+                           (command.kind==CommandKind::ScrollMap && (command.index<0||command.index>3||command.value<1||command.value>256)))
+                            throw std::invalid_argument("Invalid camera command");break;
+                    case CommandKind::ShowBalloon:case CommandKind::ShowAnimation:
+                        if(command.index<0||command.index>maxGameValues||command.extra<0||command.extra>3||
+                           command.value<1||command.value>(command.kind==CommandKind::ShowBalloon?8:999)||
+                           command.effectMs<1||command.effectMs>60000)
+                            throw std::invalid_argument("Invalid character effect");
+                        if(!(command.extra&2)&&command.index>0&&std::none_of(events.begin(),events.end(),[&](const auto& target){
+                            return target.id==static_cast<EventId>(command.index)&&(n>=events.size()||target.map==e.map);
+                        }))throw std::invalid_argument("Character effect references a missing event");
+                        break;
                     case CommandKind::SetMoveRoute:
                         if(command.index<0 || command.index>maxGameValues || command.value<160 || command.value>60000 ||
                            command.extra<0 || command.extra>3 || command.text.empty() || command.text.size()>128 ||
@@ -288,6 +301,12 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::ScrollMap:case CommandKind::ReturnCamera:case CommandKind::ShowBalloon:case CommandKind::ShowAnimation:{
+                const int duration=mapVisualHandler?mapVisualHandler(c,event_):-1;
+                if(duration<0){message="Map effect target unavailable.";cursor_=commands_.size();}
+                else if(c.extra&1)waitMs=duration;
+                break;
+            }
             case CommandKind::SetMoveRoute:
                 moveRoute=ForcedRoute{(c.extra&2)?event_:static_cast<EventId>(c.index),c.text,c.value,(c.extra&1)!=0,0,0,c.routeMotionMs};break;
             case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
