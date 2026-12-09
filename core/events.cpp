@@ -129,6 +129,9 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
+                        if(!validPictureCommand(static_cast<PictureOp>(static_cast<int>(command.kind)-static_cast<int>(CommandKind::ShowPicture)),command.index,command.picture))
+                            throw std::invalid_argument("Invalid picture command");break;
                     case CommandKind::FadeOut:case CommandKind::FadeIn:case CommandKind::FlashScreen:
                     case CommandKind::ShakeScreen:case CommandKind::TintScreen:case CommandKind::WeatherEffect:
                         if(!validScreenEffect(static_cast<ScreenEffect>(static_cast<int>(command.kind)-static_cast<int>(CommandKind::FadeOut)),command.index,command.value) ||
@@ -275,6 +278,10 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
+                if(pictureHandler)pictureHandler(c);
+                if(c.picture.wait && (c.kind==CommandKind::MovePicture || c.kind==CommandKind::TintPicture))waitMs=c.picture.duration;
+                break;
             case CommandKind::FadeOut:case CommandKind::FadeIn:case CommandKind::FlashScreen:
             case CommandKind::ShakeScreen:case CommandKind::TintScreen:case CommandKind::WeatherEffect:
                 if(screenHandler)screenHandler(c);

@@ -186,6 +186,10 @@ std::string encodeProject(const ProjectDocument& d) {
                 for(const auto& command:page.commands){
                     Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind>=CommandKind::ShowPicture && command.kind<=CommandKind::ErasePicture){
+                        const auto& p=command.picture;
+                        item["picture"]=Json::array({p.asset,p.x,p.y,p.scaleX,p.scaleY,p.opacity,p.origin,p.rotation,p.tint,p.duration,p.wait});
+                    }
                     if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
                     if(!command.goods.empty()){Json goods=Json::array();for(const auto& g:command.goods)goods.push_back(Json::array({static_cast<int>(g.kind),g.id,g.price}));item["goods"]=std::move(goods);}
                     commands.push_back(std::move(item));
@@ -205,6 +209,10 @@ std::string encodeProject(const ProjectDocument& d) {
         for(const auto& command:e.commands){
             Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind>=CommandKind::ShowPicture && command.kind<=CommandKind::ErasePicture){
+                        const auto& p=command.picture;
+                        item["picture"]=Json::array({p.asset,p.x,p.y,p.scaleX,p.scaleY,p.opacity,p.origin,p.rotation,p.tint,p.duration,p.wait});
+                    }
             if(command.target)item["target"]=Json::array({command.target->map,command.target->cell.x,command.target->cell.y});
                     if(!command.goods.empty()){Json goods=Json::array();for(const auto& g:command.goods)goods.push_back(Json::array({static_cast<int>(g.kind),g.id,g.price}));item["goods"]=std::move(goods);}
             commands.push_back(std::move(item));
@@ -252,6 +260,9 @@ std::string encodeProject(const ProjectDocument& d) {
     Json audio=Json::array();
     for(const auto& clip:d.audio.clips)audio.push_back(Json{{"id",clip.id},{"name",clip.name},{"wav",toHex(clip.wav)}});
     root["audio"]=Json{{"clips",std::move(audio)},{"sceneMusic",d.audio.sceneMusic}};
+    Json pictures=Json::array();
+    for(const auto& p:d.pictures)pictures.push_back(Json{{"id",p.id},{"name",p.name},{"png",toHex(p.png)}});
+    root["pictures"]=std::move(pictures);
     Json encounters=Json::array();
     for(const auto& table:d.encounters){
         Json entries=Json::array();
@@ -365,9 +376,13 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),37));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),42));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
+            if(c.contains("picture")){
+                const auto& p=c.at("picture");if(!p.is_array()||p.size()!=11)throw std::invalid_argument("Invalid picture parameters");
+                command.picture={signedNumber(p.at(0)),signedNumber(p.at(1)),signedNumber(p.at(2)),signedNumber(p.at(3)),signedNumber(p.at(4)),signedNumber(p.at(5)),signedNumber(p.at(6)),signedNumber(p.at(7)),signedNumber(p.at(8)),signedNumber(p.at(9)),signedNumber(p.at(10))};
+            }
             if(c.contains("target")){
                 const auto& tr=c.at("target");
                 if(!tr.is_array()||tr.size()!=3)throw std::invalid_argument("Invalid command target");
@@ -589,6 +604,16 @@ ProjectDocument decodeProject(std::string_view text) {
             result.encounters.push_back(std::move(table));
         }
     }
+    if(root.contains("pictures")){
+        const auto& list=root.at("pictures");if(!list.is_array()||list.size()>maxPictureAssets)throw std::invalid_argument("Invalid picture library");
+        std::size_t total=0;
+        for(const auto& p:list){
+            auto png=fromHex(p.at("png").get_ref<const std::string&>(),maxPictureAssetBytes);
+            if(png.size()>maxPictureBytes-total)throw std::invalid_argument("Picture library too large");
+            total+=png.size();
+            result.pictures.push_back({static_cast<int>(integer(p.at("id"),999)),p.at("name").get<std::string>(),std::move(png)});
+        }
+    }
     if(root.contains("audio")){
         const auto& audio=root.at("audio");const auto& clips=audio.at("clips");
         if(!clips.is_array() || clips.size()>maxAudioClips)throw std::invalid_argument("Invalid audio library");
@@ -628,8 +653,10 @@ void validateRpgReferences(const ProjectDocument& document){
             throw std::invalid_argument("Invalid or duplicate starting actor");
     validateEncounters(document.encounters,mapInfos(document),document.database);
     validateAudio(document.audio);
+    validatePictures(document.pictures);
     const auto check=[&](const std::vector<EventCommand>& commands){
         for(const auto& c:commands){
+            if(c.kind==CommandKind::ShowPicture && !findPicture(document.pictures,c.picture.asset))throw std::invalid_argument("Missing picture asset");
             if(c.kind>=CommandKind::PlayBGM && c.kind<=CommandKind::PlaySE && c.index!=0 && !findAudio(document.audio,c.index))throw std::invalid_argument("Missing event audio clip");
             if(c.kind==CommandKind::Battle && !findTroop(document.database,static_cast<RecordId>(c.index)))
                 throw std::invalid_argument("Battle Processing references a missing troop");

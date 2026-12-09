@@ -118,7 +118,20 @@ void screenColor(SDL_Renderer* r,const il::ScreenColor& c){
     const auto byte=[](float x){return static_cast<Uint8>(std::clamp(x,0.f,1.f)*255.f);};
     solid(r,{0,0,viewW,viewH},byte(c[0]),byte(c[1]),byte(c[2]),byte(c[3]));
 }
-void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes,const std::map<const il::EventPage*,TexturePtr>& npcTextures,const il::ScreenEffects& screen) {
+void drawPictures(SDL_Renderer* r,const il::Pictures& pictures,const std::map<int,TexturePtr>& textures){
+    for(const auto& [slot,p]:pictures.visible()){
+        const auto it=textures.find(p.asset);if(it==textures.end()||p.opacity<=0||p.scaleX<=0||p.scaleY<=0)continue;
+        auto* texture=it->second.get();float w=0,h=0;require(SDL_GetTextureSize(texture,&w,&h));
+        w*=p.scaleX/100.f;h*=p.scaleY/100.f;
+        SDL_FRect rect{p.x-(p.origin?w/2:0),p.y-(p.origin?h/2:0),w,h};
+        SDL_FPoint center{p.origin?w/2:0,p.origin?h/2:0};
+        require(SDL_SetTextureAlphaMod(texture,static_cast<Uint8>(std::clamp(p.opacity,0.f,255.f))));
+        require(SDL_SetTextureColorMod(texture,static_cast<Uint8>(p.tint[0]*255),static_cast<Uint8>(p.tint[1]*255),static_cast<Uint8>(p.tint[2]*255)));
+        require(SDL_RenderTextureRotated(r,texture,nullptr,&rect,p.angle,&center,SDL_FLIP_NONE));
+        require(SDL_SetTextureAlphaMod(texture,255));require(SDL_SetTextureColorMod(texture,255,255,255));
+    }
+}
+void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes,const std::map<const il::EventPage*,TexturePtr>& npcTextures,const il::ScreenEffects& screen,const il::Pictures& pictures,const std::map<int,TexturePtr>& pictureTextures) {
     auto camera=player?il::followCamera(player->visualX(),player->visualY(),map.width(),map.height(),tileSize,viewW,viewH):il::Camera{0,0};
     camera.x=std::floor(camera.x)-screen.shake();camera.y=std::floor(camera.y);
     require(SDL_SetRenderDrawColor(r,24,28,32,255));require(SDL_RenderClear(r));
@@ -170,7 +183,7 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
             }
         }
     }
-    screenColor(r,screen.tint());drawScreenWeather(r,screen);
+    screenColor(r,screen.tint());drawScreenWeather(r,screen);drawPictures(r,pictures,pictureTextures);
     if(!sequence.message.empty()){
         solid(r,{16,viewH-154,viewW-32,138},16,24,36,240);
         require(SDL_SetRenderDrawColor(r,245,245,245,255));
@@ -648,6 +661,9 @@ int main(int argc,char** argv){
         FieldMenu field;ShopMenu shop;bool shopOpen=false;
         const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
         il::ScreenEffects screenEffects;
+        il::Pictures pictures;std::map<int,TexturePtr> pictureTextures;
+        for(const auto& p:document.pictures)pictureTextures.emplace(p.id,BattleGraphics::load(renderer.get(),p.png));
+        sequence.pictureHandler=[&](const il::EventCommand& c){pictures.apply(static_cast<il::PictureOp>(static_cast<int>(c.kind)-static_cast<int>(il::CommandKind::ShowPicture)),c.index,c.picture);};
         sequence.screenHandler=[&](const il::EventCommand& c){screenEffects.start(static_cast<il::ScreenEffect>(static_cast<int>(c.kind)-static_cast<int>(il::CommandKind::FadeOut)),c.index,c.value);};
         FrontMenu front;
         int fieldMusic=document.audio.sceneMusic[1],fieldMusicVolume=100,fieldAmbient=0,fieldAmbientVolume=100;
@@ -668,7 +684,7 @@ int main(int argc,char** argv){
             mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
             parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
             battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;shopOpen=false;shop=ShopMenu{};
-            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();
+            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();pictures.reset();
         };
         auto newGame=[&]{
             battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;
@@ -677,7 +693,7 @@ int main(int argc,char** argv){
             sequence.reset();parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
             mapId=originalMap;map=findMap(mapId);player=originalPlayer;
             party=il::createParty(document.database,startingActors);party.changeGold(document.database.system.startingGold);
-            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();
+            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();pictures.reset();
             front.show(Screen::Play);
         };
         const auto slotsAvailable=[&]{
@@ -696,8 +712,10 @@ int main(int argc,char** argv){
             if(mapId!=originalMap || !player || player->cell().x!=0 || sequence.state.switches[1] || party.gold!=document.database.system.startingGold)return 13;
             screenEffects.start(il::ScreenEffect::Weather,1,25);screenEffects.start(il::ScreenEffect::Tint,1,0);
             screenEffects.start(il::ScreenEffect::Flash,0,200);screenEffects.tick(100);
-            render(renderer.get(),textures,*map,document.properties,player,0,character.get(),characterSize,document.events,mapId,sequence,routes,npcTextures,screenEffects);
-            screenEffects.reset();
+            pictureTextures.emplace(999,BattleGraphics::load(renderer.get(),document.characterPng));
+            il::PictureCommand p;p.asset=999;p.x=100;p.y=100;p.opacity=200;pictures.apply(il::PictureOp::Show,1,p);
+            render(renderer.get(),textures,*map,document.properties,player,0,character.get(),characterSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures);
+            screenEffects.reset();pictures.reset();
         }
         bool running=true;
         auto last=SDL_GetTicks();
@@ -934,7 +952,7 @@ int main(int argc,char** argv){
                 if(!smoke)SDL_Delay(16);
                 continue;
             }
-            screenEffects.tick(elapsed);
+            screenEffects.tick(elapsed);pictures.tick(elapsed);
             parallel.tick(document.events,mapId,elapsed);
             routes.tick(document.events,mapId,*map,document.properties,sequence.state,
                         player?std::optional<il::Cell>{player->cell()}:std::nullopt,elapsed,sequence.active() || (player && player->moving()));
@@ -976,7 +994,7 @@ int main(int argc,char** argv){
                 }
             }
             last=now;
-            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence,routes,npcTextures,screenEffects);
+            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures);
             if(!smoke)SDL_Delay(16);
         }while(running && !smoke);
         return 0;

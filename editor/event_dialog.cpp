@@ -44,6 +44,8 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::ChangeWeapon:return QStringLiteral("Change Weapon %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::ChangeArmor:return QStringLiteral("Change Armor %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::Shop:return QStringLiteral("Shop Processing (%1 goods)").arg(static_cast<int>(c.goods.size()));
+        case il::CommandKind::ShowPicture:case il::CommandKind::MovePicture:case il::CommandKind::RotatePicture:case il::CommandKind::TintPicture:case il::CommandKind::ErasePicture:
+            return QStringLiteral("%1: #%2").arg(QStringList{"Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture"}.at(static_cast<int>(c.kind)-38)).arg(c.index);
         case il::CommandKind::FadeOut:case il::CommandKind::FadeIn:case il::CommandKind::FlashScreen:case il::CommandKind::ShakeScreen:case il::CommandKind::TintScreen:case il::CommandKind::WeatherEffect:
             return QStringLiteral("%1: %2 / %3%4").arg(QStringList{"Fade Out","Fade In","Flash Screen","Shake Screen","Tint Screen","Weather"}.at(static_cast<int>(c.kind)-32)).arg(c.index).arg(c.value).arg(c.extra?" (wait)":"");
         case il::CommandKind::PlayBGM:case il::CommandKind::PlayBGS:case il::CommandKind::PlayME:case il::CommandKind::PlaySE:
@@ -86,10 +88,37 @@ bool editShopGoods(QWidget* parent,std::vector<il::ShopGood>& goods){
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;goods=std::move(staged);return true;
 }
+bool editPictureOptions(QWidget* parent,il::PictureOp op,int& slot,il::PictureCommand& p){
+    QDialog dialog(parent);dialog.setWindowTitle("Picture Parameters");auto* layout=new QVBoxLayout(&dialog);
+    auto* form=new QFormLayout;layout->addLayout(form);
+    auto spin=[&](const char* label,int min,int max,int value){auto* box=new QSpinBox;box->setRange(min,max);box->setValue(value);form->addRow(label,box);return box;};
+    auto* number=spin("Picture number (layer)",1,il::maxPictureSlots,slot);
+    QSpinBox *asset=nullptr,*x=nullptr,*y=nullptr,*sx=nullptr,*sy=nullptr,*opacity=nullptr,*rotation=nullptr,*duration=nullptr;
+    QComboBox *origin=nullptr,*tone=nullptr;QCheckBox* wait=nullptr;
+    if(op==il::PictureOp::Show)asset=spin("Picture Library asset ID",1,999,p.asset);
+    if(op==il::PictureOp::Show || op==il::PictureOp::Move){
+        origin=new QComboBox;origin->addItems({"Upper Left","Center"});origin->setCurrentIndex(p.origin);form->addRow("Origin",origin);
+        x=spin("X",-4096,4096,p.x);y=spin("Y",-4096,4096,p.y);
+        sx=spin("Scale X (%)",0,500,p.scaleX);sy=spin("Scale Y (%)",0,500,p.scaleY);opacity=spin("Opacity",0,255,p.opacity);
+    }
+    if(op==il::PictureOp::Rotate)rotation=spin("Degrees / second",-720,720,p.rotation);
+    if(op==il::PictureOp::Tint){tone=new QComboBox;tone->addItems({"Normal","Night","Sunset","Dim","Green"});tone->setCurrentIndex(p.tint);form->addRow("Tone",tone);}
+    if(op==il::PictureOp::Move || op==il::PictureOp::Tint){
+        duration=spin("Duration (ms)",0,60000,p.duration);wait=new QCheckBox("Wait for completion");wait->setChecked(p.wait!=0);form->addRow(wait);
+    }
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return false;
+    slot=number->value();if(asset)p.asset=asset->value();if(origin)p.origin=origin->currentIndex();
+    if(x){p.x=x->value();p.y=y->value();p.scaleX=sx->value();p.scaleY=sy->value();p.opacity=opacity->value();}
+    if(rotation)p.rotation=rotation->value();if(tone)p.tint=tone->currentIndex();if(duration){p.duration=duration->value();p.wait=wait->isChecked()?1:0;}
+    return true;
+}
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -113,7 +142,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
         extra->setToolTip(k==15?"1 allows escape; 0 forbids":k==25?"0 weapon, 1 shield, 2 head, 3 body, 4 accessory":"1 permits knockout; 0 leaves at least 1 HP");
         index->setToolTip(k>=28?"Audio Library ID; 0 stops channel":k>=20&&k<=25?"Actor ID; 0 = active party for HP/MP/recovery/state":k==15?"Troop ID from Database":"Switch, variable or common event ID");
         value->setToolTip(k>=28?"Volume 0-100":k==20?"1 add, 0 remove":k==24?"Positive state ID adds; negative removes":k==25?"Equipment ID; 0 unequip":k==19?"0 = buy/sell, 1 = purchase only":k==15?"Result variable ID: 1 victory, 2 defeat, 3 escape, 0 error":"Command value");
-        if(k>=32){
+        if(k>=32 && k<=37){
             index->setRange(0,k==32||k==33?0:k==34||k==37?3:k==35?32:4);
             value->setRange(0,k==37?100:60000);
             extra->setEnabled(k!=37);extra->setRange(0,1);
@@ -121,6 +150,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
             value->setToolTip(k==37?"Weather intensity 0-100":"Duration in milliseconds (0 immediate)");
             extra->setToolTip("1 waits for effect to finish; 0 continues immediately");
         }
+        if(k>=38){index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);
@@ -136,6 +166,13 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    if(kind->currentIndex()>=38){
+        il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
+        next.index=c.kind>=il::CommandKind::ShowPicture?c.index:1;
+        if(c.kind==next.kind)next.picture=c.picture;
+        if(!editPictureOptions(parent,static_cast<il::PictureOp>(kind->currentIndex()-38),next.index,next.picture))return false;
+        c=std::move(next);return true;
+    }
     c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());c.index=index->value();c.value=value->value();c.extra=extra->isEnabled()?extra->value():0;
     if(c.kind==il::CommandKind::Text || c.kind==il::CommandKind::Choice || c.kind==il::CommandKind::Script)c.text=text->toPlainText().toUtf8().toStdString();
     if(c.kind==il::CommandKind::Shop)c.goods=std::move(goods);

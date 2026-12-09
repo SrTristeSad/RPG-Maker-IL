@@ -37,6 +37,7 @@
 #include <QFile>
 #include <QBuffer>
 #include <QImage>
+#include <QPixmap>
 #include <QStringList>
 #include <filesystem>
 #include <optional>
@@ -156,6 +157,7 @@ public:
         party_=game->addAction("Starting Party...");
         encounters_=game->addAction("Map Encounters...");
         audio_=game->addAction("Audio Library...");connect(audio_,&QAction::triggered,this,[this]{editAudio();});
+        pictures_=game->addAction("Picture Library...");connect(pictures_,&QAction::triggered,this,[this]{editPictures();});
         connect(encounters_,&QAction::triggered,this,[this]{editEncounters();});
         connect(party_,&QAction::triggered,this,[this]{editStartingParty();});
         connect(startPosition_,&QAction::triggered,this,[this]{setPlayerStart();});
@@ -266,7 +268,7 @@ private:
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
-    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr;
+    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
@@ -287,6 +289,7 @@ private:
         party_->setEnabled(open);
         encounters_->setEnabled(open);
         audio_->setEnabled(open);
+        pictures_->setEnabled(open);
         mapNew_->setEnabled(open);
         mapEdit_->setEnabled(open);
         mapCopy_->setEnabled(open);
@@ -558,6 +561,42 @@ private:
         } catch (const std::exception& error) { showError("Tileset import failed",error); }
     }
 
+    void editPictures(){
+        if(!document_)return;auto staged=document_->pictures;
+        QDialog dialog(this);dialog.setWindowTitle("Picture Library");dialog.resize(700,480);
+        auto* layout=new QVBoxLayout(&dialog);auto* content=new QHBoxLayout;layout->addLayout(content,1);
+        auto* list=new QListWidget;content->addWidget(list,1);auto* preview=new QLabel;preview->setFixedSize(300,260);preview->setAlignment(Qt::AlignCenter);content->addWidget(preview);
+        auto refreshPreview=[&]{
+            const int index=list->currentRow();preview->clear();
+            if(index<0 || static_cast<std::size_t>(index)>=staged.size())return;
+            const auto& png=staged[index].png;
+            auto image=QImage::fromData(reinterpret_cast<const uchar*>(png.data()),static_cast<qsizetype>(png.size()),"PNG");
+            if(!image.isNull())preview->setPixmap(QPixmap::fromImage(image).scaled(preview->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
+        };
+        auto rebuild=[&]{list->clear();for(const auto& p:staged)list->addItem(QStringLiteral("%1: %2").arg(p.id).arg(fromUtf8(p.name)));if(!staged.empty())list->setCurrentRow(0);refreshPreview();};
+        connect(list,&QListWidget::currentRowChanged,&dialog,[&](int){refreshPreview();});
+        auto* row=new QHBoxLayout;layout->addLayout(row);auto* import=new QPushButton("Import PNG");auto* remove=new QPushButton("Delete");row->addWidget(import);row->addWidget(remove);
+        connect(import,&QPushButton::clicked,&dialog,[&]{
+            const auto path=QFileDialog::getOpenFileName(&dialog,"Import Picture",{},"PNG (*.png)");if(path.isEmpty())return;
+            try{
+                QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>static_cast<qint64>(il::maxPictureAssetBytes))throw std::invalid_argument("PNG too large or unreadable");
+                const auto bytes=file.read(static_cast<qint64>(il::maxPictureAssetBytes)+1);
+                int id=1;while(il::findPicture(staged,id))++id;
+                auto next=staged;next.push_back({id,QFileInfo(path).completeBaseName().toUtf8().toStdString(),std::string(bytes.constData(),static_cast<std::size_t>(bytes.size()))});
+                il::validatePictures(next);
+                if(QImage::fromData(bytes,"PNG").isNull())throw std::invalid_argument("Invalid PNG pixels");
+                staged=std::move(next);rebuild();list->setCurrentRow(static_cast<int>(staged.size()-1));
+            }catch(const std::exception& e){QMessageBox::warning(&dialog,"Pictures",QString::fromUtf8(e.what()));}
+        });
+        connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0){staged.erase(staged.begin()+i);rebuild();}});
+        layout->addWidget(new QLabel("PNG up to 2048 x 2048; 2 MiB per image and 4 MiB combined."));
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        rebuild();if(dialog.exec()!=QDialog::Accepted)return;
+        auto old=std::move(document_->pictures);document_->pictures=std::move(staged);
+        try{il::validateRpgReferences(*document_);dirty_=true;refresh();}
+        catch(const std::exception& e){document_->pictures=std::move(old);QMessageBox::warning(this,"Pictures",QString::fromUtf8(e.what()));}
+    }
     void editAudio(){
         if(!document_)return;
         auto staged=document_->audio;

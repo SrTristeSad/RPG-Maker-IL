@@ -32,6 +32,7 @@ struct ProjectDocument {
     std::optional<std::vector<RecordId>> startingParty{};
     std::vector<EncounterTable> encounters{};
     AudioLibrary audio{};
+    PictureLibrary pictures{};
 };
 void validateRpgReferences(const ProjectDocument& document);
 std::vector<RecordId> initialParty(const ProjectDocument& document);
