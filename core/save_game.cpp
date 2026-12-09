@@ -43,6 +43,7 @@ void validate(const ProjectDocument& doc,const SaveGame& save){
         const auto* def=findActor(doc.database,a.battler.id);
         if(!def || !seen.insert(def->id).second || a.level<1 || a.level>def->maxLevel || a.exp<0 || a.exp>maxStoredExp)
             throw std::invalid_argument("Invalid saved actor");
+        if(a.battler.name!=def->name && !validInputName(a.battler.name,32))throw std::invalid_argument("Invalid saved actor name");
         auto equipped=*def;equipped.weaponId=a.weaponId;equipped.armorIds=a.armorIds;
         const auto p=actorParameters(doc.database,equipped,a.level);
         if(a.battler.hp<0 || a.battler.hp>p[0] || a.battler.mp<0 || a.battler.mp>p[1] || a.battler.tp<0 || a.battler.tp>100)
@@ -93,7 +94,7 @@ std::string encodeSave(const ProjectDocument& doc,const SaveGame& save){
     Json reserves=Json::array();
     const auto encodeActor=[](const PartyActor& a){
         Json states=Json::array();for(const auto& [id,turns]:a.battler.states)states.push_back(Json::array({id,turns}));
-        return Json{{"id",a.battler.id},{"level",a.level},{"exp",a.exp},{"hp",a.battler.hp},{"mp",a.battler.mp},{"tp",a.battler.tp},
+        return Json{{"id",a.battler.id},{"name",a.battler.name},{"level",a.level},{"exp",a.exp},{"hp",a.battler.hp},{"mp",a.battler.mp},{"tp",a.battler.tp},
             {"weapon",a.weaponId},{"armors",a.armorIds},{"states",std::move(states)}};
     };
     for(const auto& a:save.party.actors)actors.push_back(encodeActor(a));
@@ -130,7 +131,7 @@ SaveGame decodeSave(const ProjectDocument& doc,std::string_view text){
     save.facing=static_cast<Direction>(integer(p.at(3),0,3));save.party.gold=integer(root.at("gold"),0,maxStoredMoney);
     const auto decodeActor=[&](const Json& row){
         const auto id=record(row.at("id"));const auto* def=findActor(doc.database,id);if(!def)throw std::invalid_argument("Unknown actor");
-        PartyActor a;a.battler.id=id;a.battler.name=def->name;a.level=static_cast<int>(integer(row.at("level"),1,def->maxLevel));a.exp=integer(row.at("exp"),0,maxStoredExp);
+        PartyActor a;a.battler.id=id;a.battler.name=row.contains("name")?row.at("name").get<std::string>():def->name;a.level=static_cast<int>(integer(row.at("level"),1,def->maxLevel));a.exp=integer(row.at("exp"),0,maxStoredExp);
         a.weaponId=static_cast<RecordId>(integer(row.at("weapon"),0,maxRecordId));const auto& armor=row.at("armors");tuple(armor,4);
         for(int i=0;i<4;++i)a.armorIds[i]=static_cast<RecordId>(integer(armor.at(i),0,maxRecordId));
         auto equipped=*def;equipped.weaponId=a.weaponId;equipped.armorIds=a.armorIds;

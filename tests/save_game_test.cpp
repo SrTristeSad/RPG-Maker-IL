@@ -16,11 +16,12 @@ int main(){
     auto party=createParty(doc.database,{1});party.changeGold(73);
     CHECK(party.changeItem(DropKind::Weapon,1,1)&&party.equip(doc.database,0,0,1));
     CHECK(party.changeItem(DropKind::Item,1,3));party.gainExperience(doc.database,100);
-    party.actors[0].battler.hp=43;
+    party.actors[0].battler.hp=43;party.actors[0].battler.name="Alexandre";
     GameState state;state.switches[2]=true;state.variables[3]=-42;state.selfSwitches[1][0]=true;
     Player player({1,1});player.face(Direction::Left);
     auto saved=captureGame(doc,player,1,party,state);auto text=encodeSave(doc,saved);auto loaded=decodeSave(doc,text);
     CHECK(loaded.position.cell.x==1 && loaded.facing==Direction::Left && loaded.party.gold==73);
+    CHECK(loaded.party.actors[0].battler.name=="Alexandre");
     CHECK(loaded.party.actors[0].weaponId==1 && loaded.party.actors[0].battler.parameters[2]==32 && loaded.party.actors[0].battler.hp==43);
     CHECK(loaded.party.count(DropKind::Item,1)==3 && loaded.party.actors[0].level==2);
     CHECK(loaded.state.switches[2]&&loaded.state.variables[3]==-42&&loaded.state.selfSwitch(1,1)&&loaded.eventPositions.at(1).x==2);

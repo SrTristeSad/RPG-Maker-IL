@@ -385,7 +385,7 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),49));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),52));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
             if(c.contains("dialogue")){
@@ -697,6 +697,7 @@ void validateRpgReferences(const ProjectDocument& document){
     validateVehicles(document.vehicles,mapInfos(document));
     const auto check=[&](const std::vector<EventCommand>& commands){
         for(const auto& c:commands){
+            if(c.kind==CommandKind::NameInput && !findActor(document.database,static_cast<RecordId>(c.index)))throw std::invalid_argument("Name Input references missing actor");
             if(c.kind==CommandKind::ShowAnimation && !findAnimation(document.database,static_cast<RecordId>(c.value)))throw std::invalid_argument("Missing map animation");
             if(c.kind==CommandKind::Text && c.dialogue.portrait && !findPicture(document.pictures,c.dialogue.portrait))throw std::invalid_argument("Missing dialogue portrait");
             if(c.kind==CommandKind::ShowPicture && !findPicture(document.pictures,c.picture.asset))throw std::invalid_argument("Missing picture asset");

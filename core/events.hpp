@@ -5,6 +5,7 @@
 #include "pictures.hpp"
 #include "map_visuals.hpp"
 #include "dialogue.hpp"
+#include "event_input.hpp"
 #include <array>
 #include <functional>
 #include <map>
@@ -17,7 +18,7 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute, ScrollMap, ReturnCamera, ShowBalloon, ShowAnimation, ChangeFollowers, GatherFollowers, InputNumber, NameInput, SelectItem };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -105,6 +106,8 @@ struct EventSequence {
     std::function<void(const EventCommand&)> screenHandler;
     std::function<void(const EventCommand&)> pictureHandler;
     std::function<void(const EventCommand&)> followerHandler;
+    std::function<bool(int,const std::string&)> nameHandler;
+    std::function<bool(int)> itemSelectionHandler;
     std::function<int(const EventCommand&,EventId)> mapVisualHandler; // duration, negative if target unavailable
     std::string message;
     DialogueOptions dialogue{};
@@ -118,9 +121,14 @@ struct EventSequence {
     bool finishShop();
     std::optional<ForcedRoute> moveRoute;
     bool finishMoveRoute(bool success);
+    std::optional<InputRequest> inputRequest;
+    std::uint64_t inputSerial=0;
+    bool finishInput(int value);
+    bool finishName(const std::string& name);
+    bool cancelInput();
     bool choose(std::size_t index);
     void tick(int elapsedMs);
-    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || shopRequest.has_value() || moveRoute.has_value() || cursor_<commands_.size();}
+    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || shopRequest.has_value() || moveRoute.has_value() || inputRequest.has_value() || cursor_<commands_.size();}
     void reset(); // reset session and interpreter, retaining callbacks
     void begin(const MapEvent& event);
     void advance();

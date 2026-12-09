@@ -38,6 +38,14 @@ struct DialogueWindow::Impl {
     std::uint64_t serial=0;
     std::vector<Line> lines;
     int page=0,revealed=0,clock=0;
+    std::optional<InputRequest> input;
+    std::uint64_t inputSerial=0;
+    QString entry,inputTitle,inputNotice;
+    bool replaceEntry=true,inputDirty=true,textInput=false;
+    SDL_Window* inputWindow=nullptr;
+    std::vector<std::pair<int,QString>> items;
+    int selection=0;
+    std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> inputTexture{nullptr,SDL_DestroyTexture};
     bool dirty=true;
     std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> texture{nullptr,SDL_DestroyTexture};
     std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> choiceTexture{nullptr,SDL_DestroyTexture};
@@ -68,6 +76,35 @@ struct DialogueWindow::Impl {
             x+=widths[col];}y+=heights[row];}
     }
     bool hasIcon(int id)const{return !iconset.isNull()&&id>=0&&id<16*(iconset.height()/32);}
+    void stopTextInput(){
+        if(textInput&&inputWindow)SDL_StopTextInput(inputWindow);
+        textInput=false;inputWindow=nullptr;
+    }
+    void paintInput(SDL_Renderer* renderer){
+        inputTexture.reset();if(!input)return;
+        QImage image(540,300,QImage::Format_RGBA8888);image.fill(Qt::transparent);QPainter painter(&image);
+        painter.setRenderHint(QPainter::TextAntialiasing);window(painter,image.rect());
+        QFont titleFont=font;titleFont.setBold(true);painter.setFont(titleFont);painter.setPen(color(0));
+        painter.drawText(QRect(18,14,504,38),Qt::AlignCenter,QFontMetrics(titleFont).elidedText(inputTitle,Qt::ElideRight,500));
+        painter.setFont(font);painter.setPen(color(0));
+        if(input->kind==InputKind::Item){
+            const int first=std::max(0,selection-4);
+            if(items.empty())painter.drawText(QRect(20,64,500,50),Qt::AlignCenter,"No items");
+            for(int i=first;i<static_cast<int>(items.size())&&i<first+5;++i){
+                const QRect row(20,60+(i-first)*34,500,32);
+                if(i==selection)painter.fillRect(row,QColor(90,135,190,160));
+                painter.drawText(row.adjusted(12,0,-8,0),Qt::AlignVCenter,QFontMetrics(font).elidedText(items[i].second,Qt::ElideRight,478));
+            }
+        }else{
+            painter.fillRect(QRect(24,90,492,70),QColor(0,0,0,95));
+            painter.drawText(QRect(36,90,468,70),Qt::AlignCenter,QFontMetrics(font).elidedText(entry+"_",Qt::ElideLeft,462));
+            painter.drawText(QRect(24,166,492,35),Qt::AlignCenter,QStringLiteral("%1 / %2").arg(entry.toUcs4().size()).arg(input->limit));
+        }
+        QFont hint=font;hint.setPixelSize(14);painter.setFont(hint);painter.setPen(color(0));
+        painter.drawText(QRect(18,236,504,24),Qt::AlignCenter,QFontMetrics(hint).elidedText(inputNotice,Qt::ElideRight,500));
+        painter.drawText(QRect(18,264,504,24),Qt::AlignCenter,input->kind==InputKind::Item?"Up / Down: select   Enter: OK   Esc: cancel":"Type / Backspace   Enter: OK   Esc: cancel");
+        painter.end();inputTexture=upload(renderer,image);inputDirty=false;
+    }
     int total()const{
         int n=0;for(int i=page*linesPerPage;i<static_cast<int>(lines.size())&&i<(page+1)*linesPerPage;++i)n+=static_cast<int>(lines[i].ends.size());return n;
     }
@@ -166,7 +203,7 @@ struct DialogueWindow::Impl {
     }
 };
 DialogueWindow::DialogueWindow(const SystemSettings& settings,const PictureLibrary& pictures):impl_(std::make_unique<Impl>(settings,pictures)){}
-DialogueWindow::~DialogueWindow()=default;
+DialogueWindow::~DialogueWindow(){impl_->stopTextInput();}
 void DialogueWindow::sync(const EventSequence& sequence,int elapsedMs){
     auto& p=*impl_;
     if(p.message!=sequence.message||p.serial!=sequence.messageSerial||!(p.options==sequence.dialogue)){
@@ -196,4 +233,69 @@ void DialogueWindow::draw(SDL_Renderer* renderer,SDL_Texture* portrait){
     }
     if(p.choiceTexture){SDL_FRect rect{screenW-406.f,screenH-170.f,390,154};check(SDL_RenderTexture(renderer,p.choiceTexture.get(),nullptr,&rect));}
 }
+void DialogueWindow::syncInput(SDL_Window* window,EventSequence& seq,Party& party,const Database& db){
+    auto& p=*impl_;
+    if(!seq.inputRequest){if(p.input){p.stopTextInput();p.input.reset();p.inputTexture.reset();}return;}
+    if(p.input&&p.inputSerial==seq.inputSerial)return;
+    p.stopTextInput();p.input=seq.inputRequest;p.inputSerial=seq.inputSerial;p.inputDirty=true;
+    p.entry.clear();p.inputNotice.clear();p.items.clear();p.selection=0;p.replaceEntry=true;
+    const auto& req=*p.input;
+    if(req.kind==InputKind::Number){
+        p.inputTitle="Input Number";p.entry=QString::number(std::clamp(seq.state.variables[req.index],0,numberInputMax(req.limit)));
+    }else if(req.kind==InputKind::Name){
+        auto* actor=party.findMember(static_cast<RecordId>(req.index));
+        p.inputTitle="Name Input";
+        if(actor){auto codepoints=qstr(actor->battler.name).toUcs4();if(codepoints.size()>req.limit)codepoints.resize(req.limit);
+            p.entry=QString::fromUcs4(codepoints.constData(),codepoints.size());}
+        else p.inputNotice="Actor not in party or reserves. Esc to cancel.";
+    }else{
+        p.inputTitle="Select Item";
+        for(const auto& item:db.items){
+            const int count=party.count(DropKind::Item,item.id);
+            if(count>0)p.items.emplace_back(static_cast<int>(item.id),qstr(item.name)+"  x"+QString::number(count));
+        }
+    }
+    if(req.kind!=InputKind::Item){p.inputWindow=window;p.textInput=SDL_StartTextInput(window);if(!p.textInput)p.inputNotice="Text input unavailable. Esc to cancel.";}
+}
+void DialogueWindow::inputEvent(const SDL_Event& event,EventSequence& seq){
+    auto& p=*impl_;
+    if(!p.input||!seq.inputRequest||seq.inputSerial!=p.inputSerial)return;
+    const auto& req=*p.input;
+    if(event.type==SDL_EVENT_TEXT_INPUT&&req.kind!=InputKind::Item){
+        const QString incoming=QString::fromUtf8(event.text.text);
+        QString next=p.replaceEntry?QString():p.entry;
+        for(const auto cp:incoming.toUcs4()){
+            if(req.kind==InputKind::Number&&(cp<'0'||cp>'9'))continue;
+            if(cp<32||(cp>=127&&cp<=159))continue;
+            auto candidate=next+QString::fromUcs4(&cp,1);
+            if(candidate.toUcs4().size()>req.limit||candidate.toUtf8().size()>128)break;
+            next=std::move(candidate);
+        }
+        if(!next.isEmpty()||!p.replaceEntry){p.entry=std::move(next);p.replaceEntry=false;p.inputDirty=true;}
+        return;
+    }
+    if(event.type!=SDL_EVENT_KEY_DOWN||event.key.repeat)return;
+    const auto key=event.key.key;
+    if(key==SDLK_ESCAPE){seq.cancelInput();return;}
+    if(key==SDLK_RETURN||key==SDLK_KP_ENTER){
+        bool ok=false;
+        if(req.kind==InputKind::Number){bool valid=false;const int number=p.entry.toInt(&valid);ok=valid&&seq.finishInput(number);}
+        else if(req.kind==InputKind::Name)ok=seq.finishName(p.entry.trimmed().toUtf8().toStdString());
+        else if(!p.items.empty())ok=seq.finishInput(p.items[p.selection].first);
+        if(!ok){p.inputNotice="Invalid or unavailable selection.";p.inputDirty=true;}
+        return;
+    }
+    if(req.kind==InputKind::Item){
+        if(!p.items.empty()&&(key==SDLK_UP||key==SDLK_DOWN)){p.selection=std::clamp(p.selection+(key==SDLK_UP?-1:1),0,static_cast<int>(p.items.size())-1);p.inputDirty=true;}
+    }else if(key==SDLK_BACKSPACE){
+        p.replaceEntry=false;QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme,p.entry);finder.toEnd();const auto end=finder.toPreviousBoundary();
+        if(end>=0)p.entry.truncate(end);p.inputDirty=true;
+    }
+}
+void DialogueWindow::drawInput(SDL_Renderer* renderer){
+    auto& p=*impl_;if(!p.input)return;
+    if(p.inputDirty)p.paintInput(renderer);
+    if(p.inputTexture){SDL_FRect rect{(screenW-540)/2.f,(screenH-300)/2.f,540,300};check(SDL_RenderTexture(renderer,p.inputTexture.get(),nullptr,&rect));}
+}
+
 }

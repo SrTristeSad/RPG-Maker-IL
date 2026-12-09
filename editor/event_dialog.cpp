@@ -48,6 +48,9 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::ScrollMap:return QStringLiteral("Scroll Map: %1 tiles").arg(c.value);
         case il::CommandKind::ReturnCamera:return QStringLiteral("Return Camera to Player");
         case il::CommandKind::ShowBalloon:return QStringLiteral("Show Balloon: %1").arg(c.value);
+        case il::CommandKind::InputNumber:return QStringLiteral("Input Number: Variable %1 (%2 digits)").arg(c.index).arg(c.value);
+        case il::CommandKind::NameInput:return QStringLiteral("Name Input: Actor %1 (%2 characters)").arg(c.index).arg(c.value);
+        case il::CommandKind::SelectItem:return QStringLiteral("Select Item: Variable %1").arg(c.index);
         case il::CommandKind::ChangeFollowers:return c.value?QStringLiteral("Change Player Followers: Show"):QStringLiteral("Change Player Followers: Hide");
         case il::CommandKind::GatherFollowers:return QStringLiteral("Gather Followers");
         case il::CommandKind::ShowAnimation:return QStringLiteral("Show Animation: %1").arg(c.value);
@@ -230,7 +233,7 @@ bool editDialogue(QWidget* parent,il::EventCommand& c){
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers","Input Number","Name Input Processing","Select Item"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -280,6 +283,18 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    if(kind->currentIndex()>=50){
+        il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());next.index=1;next.value=next.kind==il::CommandKind::NameInput?12:3;
+        if(c.kind==next.kind)next=c;
+        QDialog input(parent);input.setWindowTitle(commandLabel(next));auto* vertical=new QVBoxLayout(&input);auto* form=new QFormLayout;vertical->addLayout(form);
+        auto* destination=new QSpinBox;destination->setRange(1,999);destination->setValue(next.index);form->addRow(next.kind==il::CommandKind::NameInput?"Actor ID":"Variable ID",destination);
+        auto* limit=new QSpinBox;limit->setRange(1,next.kind==il::CommandKind::NameInput?32:9);limit->setValue(next.value);
+        if(next.kind!=il::CommandKind::SelectItem)form->addRow(next.kind==il::CommandKind::NameInput?"Maximum characters":"Digits",limit);
+        else{limit->hide();form->addRow(new QLabel("Select an owned item; cancel stores 0. The selected item is not consumed."));}
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);vertical->addWidget(buttons);
+        QObject::connect(buttons,&QDialogButtonBox::accepted,&input,&QDialog::accept);QObject::connect(buttons,&QDialogButtonBox::rejected,&input,&QDialog::reject);
+        if(input.exec()!=QDialog::Accepted)return false;next.index=destination->value();next.value=next.kind==il::CommandKind::SelectItem?0:limit->value();c=std::move(next);return true;
+    }
     if(kind->currentIndex()==0){
         il::EventCommand next;if(c.kind==il::CommandKind::Text)next=c;
         next.text=text->toPlainText().toUtf8().toStdString();

@@ -129,6 +129,12 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::InputNumber:
+                        if(!validIndex(command.index)||command.value<1||command.value>9)throw std::invalid_argument("Invalid number input");break;
+                    case CommandKind::NameInput:
+                        if(!validIndex(command.index)||command.value<1||command.value>32)throw std::invalid_argument("Invalid name input");break;
+                    case CommandKind::SelectItem:
+                        if(!validIndex(command.index))throw std::invalid_argument("Invalid item selection variable");break;
                     case CommandKind::ChangeFollowers:
                         if(command.value!=0 && command.value!=1)throw std::invalid_argument("Invalid follower visibility");break;
                     case CommandKind::GatherFollowers:break;
@@ -255,7 +261,7 @@ bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell c,const Game
 void EventSequence::reset(){
     gameState()=GameState{};
     message.clear();dialogue={};++messageSerial;transfer.reset();choices.clear();waitMs=0;
-    battleRequest.reset();shopRequest.reset();moveRoute.reset();commands_.clear();cursor_=0;event_=0;choiceVariable_=0;
+    battleRequest.reset();shopRequest.reset();moveRoute.reset();inputRequest.reset();++inputSerial;commands_.clear();cursor_=0;event_=0;choiceVariable_=0;
 }
 void EventSequence::begin(const MapEvent& event) {
     if(active())return;
@@ -284,7 +290,7 @@ void EventSequence::tick(int elapsedMs){
     advance();
 }
 void EventSequence::advance(){
-    while(message.empty() && !transfer && choices.empty() && !battleRequest && !shopRequest && !moveRoute && waitMs==0 && cursor_<commands_.size()){
+    while(message.empty() && !transfer && choices.empty() && !battleRequest && !shopRequest && !moveRoute && !inputRequest && waitMs==0 && cursor_<commands_.size()){
         const auto& c=commands_[cursor_++];
         switch(c.kind){
             case CommandKind::Text:
@@ -305,6 +311,8 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::InputNumber:case CommandKind::NameInput:case CommandKind::SelectItem:
+                inputRequest=InputRequest{static_cast<InputKind>(static_cast<int>(c.kind)-static_cast<int>(CommandKind::InputNumber)),c.index,c.value};++inputSerial;break;
             case CommandKind::ChangeFollowers:case CommandKind::GatherFollowers:
                 if(followerHandler)followerHandler(c);break;
             case CommandKind::ScrollMap:case CommandKind::ReturnCamera:case CommandKind::ShowBalloon:case CommandKind::ShowAnimation:{
@@ -344,6 +352,23 @@ void EventSequence::advance(){
             }
         }
     }
+}
+bool EventSequence::finishInput(int value){
+    if(!inputRequest||inputRequest->kind==InputKind::Name)return false;
+    const auto request=*inputRequest;
+    if(request.kind==InputKind::Number){
+        if(value<0||value>numberInputMax(request.limit))return false;
+    }else if(value<0||value>maxGameValues||(value&&(!itemSelectionHandler||!itemSelectionHandler(value))))return false;
+    gameState().variables[request.index]=value;inputRequest.reset();++inputSerial;advance();return true;
+}
+bool EventSequence::finishName(const std::string& name){
+    if(!inputRequest||inputRequest->kind!=InputKind::Name||!validInputName(name,inputRequest->limit)||!nameHandler||!nameHandler(inputRequest->index,name))return false;
+    inputRequest.reset();++inputSerial;advance();return true;
+}
+bool EventSequence::cancelInput(){
+    if(!inputRequest)return false;
+    if(inputRequest->kind==InputKind::Item)gameState().variables[inputRequest->index]=0;
+    inputRequest.reset();++inputSerial;advance();return true;
 }
 bool EventSequence::finishMoveRoute(bool success){
     if(!moveRoute)return false;

@@ -262,6 +262,7 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
     dialogueWindow.sync(sequence,0);
     const auto portrait=pictureTextures.find(sequence.dialogue.portrait);
     dialogueWindow.draw(r,portrait==pictureTextures.end()?nullptr:portrait->second.get());
+    dialogueWindow.drawInput(r);
     screenColor(r,screen.flash());screenColor(r,{0,0,0,screen.fade()});
     require(SDL_RenderPresent(r));
 }
@@ -722,6 +723,10 @@ int main(int argc,char** argv){
             else if(player)followers.gather(*player,partyOrder());
         };
         il::DialogueWindow dialogueWindow(document.database.system,document.pictures);
+        sequence.nameHandler=[&](int id,const std::string& name){
+            auto* actor=party.findMember(static_cast<il::RecordId>(id));if(!actor)return false;actor->battler.name=name;return true;
+        };
+        sequence.itemSelectionHandler=[&](int id){return il::findItem(document.database,static_cast<il::RecordId>(id))&&party.count(il::DropKind::Item,static_cast<il::RecordId>(id))>0;};
         il::ScreenEffects screenEffects;
         il::MapVisuals mapVisuals;std::map<il::RecordId,TexturePtr> mapAnimationTextures;
         il::Pictures pictures;std::map<int,TexturePtr> pictureTextures;
@@ -786,6 +791,7 @@ int main(int argc,char** argv){
             vehicles.reset();front.show(Screen::Play);
         };
         const auto renderMap=[&](std::uint32_t tick){
+            dialogueWindow.syncInput(window.get(),sequence,party,document.database);
             if(player)followers.update(*player,partyOrder());else followers.reset();
             SDL_Texture* leaderTexture=character.get();auto leaderSize=characterSize;
             if(!party.actors.empty()){
@@ -826,9 +832,12 @@ int main(int argc,char** argv){
         bool running=true;
         auto last=SDL_GetTicks();
         do{
+            dialogueWindow.syncInput(window.get(),sequence,party,document.database);
+            const bool hadInput=front.screen==Screen::Play&&sequence.inputRequest.has_value();
             SDL_Event event;bool action=false;int choice=-1;bool battleTest=false,guard=false,flee=false;int menuMode=-1,menuMove=0,fieldMode=-1,fieldMove=0;bool toggleField=false,escape=false,shopBuy=false,shopSell=false,returnTitle=false,showOptions=false;
             while(SDL_PollEvent(&event)){
                 if(event.type==SDL_EVENT_QUIT)running=false;
+                if(hadInput){dialogueWindow.inputEvent(event,sequence);continue;}
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key==SDLK_ESCAPE)escape=true;
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat){
                     switch(event.key.key){
@@ -858,6 +867,7 @@ int main(int argc,char** argv){
             }
             audio.update();
             if(!running)break;
+            if(hadInput){renderMap(static_cast<std::uint32_t>(now/250));last=now;if(!smoke)SDL_Delay(16);continue;}
             if(front.screen!=Screen::Play){
                 const auto available=slotsAvailable();
                 int maxSelection=0;
