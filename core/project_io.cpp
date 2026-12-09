@@ -186,6 +186,7 @@ std::string encodeProject(const ProjectDocument& d) {
                 for(const auto& command:page.commands){
                     Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind==CommandKind::Text){const auto& o=command.dialogue;item["dialogue"]=Json{{"speaker",o.speaker},{"portrait",o.portrait},{"position",o.position},{"background",o.background},{"speed",o.speed},{"color",o.color}};}
                     if(command.kind==CommandKind::SetMoveRoute)item["routeMotionMs"]=command.routeMotionMs;
                     if(command.kind>=CommandKind::ScrollMap && command.kind<=CommandKind::ShowAnimation)item["effectMs"]=command.effectMs;
                     if(command.kind>=CommandKind::ShowPicture && command.kind<=CommandKind::ErasePicture){
@@ -211,6 +212,7 @@ std::string encodeProject(const ProjectDocument& d) {
         for(const auto& command:e.commands){
             Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind==CommandKind::Text){const auto& o=command.dialogue;item["dialogue"]=Json{{"speaker",o.speaker},{"portrait",o.portrait},{"position",o.position},{"background",o.background},{"speed",o.speed},{"color",o.color}};}
                     if(command.kind==CommandKind::SetMoveRoute)item["routeMotionMs"]=command.routeMotionMs;
                     if(command.kind>=CommandKind::ScrollMap && command.kind<=CommandKind::ShowAnimation)item["effectMs"]=command.effectMs;
                     if(command.kind>=CommandKind::ShowPicture && command.kind<=CommandKind::ErasePicture){
@@ -386,6 +388,11 @@ ProjectDocument decodeProject(std::string_view text) {
             command.kind=static_cast<CommandKind>(integer(c.at("kind"),49));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
+            if(c.contains("dialogue")){
+                const auto& o=c.at("dialogue");command.dialogue={o.at("speaker").get<std::string>(),
+                    static_cast<int>(integer(o.at("portrait"),999)),static_cast<int>(integer(o.at("position"),2)),static_cast<int>(integer(o.at("background"),2)),
+                    static_cast<int>(integer(o.at("speed"),200)),static_cast<int>(integer(o.at("color"),5))};
+            }
             if(c.contains("effectMs"))command.effectMs=static_cast<int>(integer(c.at("effectMs"),60000));
             if(c.contains("routeMotionMs"))command.routeMotionMs=static_cast<int>(integer(c.at("routeMotionMs"),2000));
             if(c.contains("picture")){
@@ -676,6 +683,7 @@ void validateRpgReferences(const ProjectDocument& document){
     const auto check=[&](const std::vector<EventCommand>& commands){
         for(const auto& c:commands){
             if(c.kind==CommandKind::ShowAnimation && !findAnimation(document.database,static_cast<RecordId>(c.value)))throw std::invalid_argument("Missing map animation");
+            if(c.kind==CommandKind::Text && c.dialogue.portrait && !findPicture(document.pictures,c.dialogue.portrait))throw std::invalid_argument("Missing dialogue portrait");
             if(c.kind==CommandKind::ShowPicture && !findPicture(document.pictures,c.picture.asset))throw std::invalid_argument("Missing picture asset");
             if(c.kind>=CommandKind::PlayBGM && c.kind<=CommandKind::PlaySE && c.index!=0 && !findAudio(document.audio,c.index))throw std::invalid_argument("Missing event audio clip");
             if(c.kind==CommandKind::Battle && !findTroop(document.database,static_cast<RecordId>(c.index)))

@@ -26,7 +26,7 @@ namespace {
 QString str(const std::string& s){return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size()));}
 QString commandLabel(const il::EventCommand& c){
     switch(c.kind){
-        case il::CommandKind::Text:return "Show Text: "+str(c.text).left(64);
+        case il::CommandKind::Text:return "Show Text: "+(c.dialogue.speaker.empty()?QString():str(c.dialogue.speaker)+": ")+str(c.text).left(64);
         case il::CommandKind::Transfer:return c.target?QStringLiteral("Transfer: MAP%1 (%2,%3)").arg(c.target->map).arg(c.target->cell.x).arg(c.target->cell.y):QStringLiteral("Transfer");
         case il::CommandKind::Switch:return QStringLiteral("Switch %1 = %2").arg(c.index).arg(c.value?"ON":"OFF");
         case il::CommandKind::SetVariable:return QStringLiteral("Variable %1 = %2").arg(c.index).arg(c.value);
@@ -205,6 +205,28 @@ bool editPictureOptions(QWidget* parent,il::PictureOp op,int& slot,il::PictureCo
     if(rotation)p.rotation=rotation->value();if(tone)p.tint=tone->currentIndex();if(duration){p.duration=duration->value();p.wait=wait->isChecked()?1:0;}
     return true;
 }
+bool editDialogue(QWidget* parent,il::EventCommand& c){
+    QDialog dialog(parent);dialog.setWindowTitle("Show Text");dialog.resize(620,440);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* speaker=new QLineEdit(str(c.dialogue.speaker));speaker->setMaxLength(64);form->addRow("Speaker",speaker);
+    auto* portrait=new QSpinBox;portrait->setRange(0,999);portrait->setValue(c.dialogue.portrait);form->addRow("Picture Library portrait (0 = none)",portrait);
+    auto* position=new QComboBox;position->addItems({"Top","Middle","Bottom"});position->setCurrentIndex(c.dialogue.position);form->addRow("Window Position",position);
+    auto* background=new QComboBox;background->addItems({"Window","Dim","Transparent"});background->setCurrentIndex(c.dialogue.background);form->addRow("Background",background);
+    auto* speed=new QSpinBox;speed->setRange(0,200);speed->setValue(c.dialogue.speed);speed->setSuffix(" ms");form->addRow("Time per character (0 = instant)",speed);
+    auto* color=new QComboBox;color->addItems({"White","Yellow","Red","Blue","Green","Gray"});color->setCurrentIndex(c.dialogue.color);form->addRow("Text color",color);
+    auto* message=new QPlainTextEdit(str(c.text));layout->addWidget(message,1);
+    layout->addWidget(new QLabel("UTF-8 text; \\V[1] inserts variable 1. Long messages paginate automatically."));
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        if(message->toPlainText().toUtf8().size()>1024||speaker->text().toUtf8().size()>128){QMessageBox::warning(&dialog,"Show Text","Message or speaker is too long.");return;}
+        dialog.accept();
+    });
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return false;
+    c.kind=il::CommandKind::Text;c.text=message->toPlainText().toUtf8().toStdString();
+    c.dialogue={speaker->text().toUtf8().toStdString(),portrait->value(),position->currentIndex(),background->currentIndex(),speed->value(),color->currentIndex()};
+    return true;
+}
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
@@ -258,6 +280,11 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    if(kind->currentIndex()==0){
+        il::EventCommand next;if(c.kind==il::CommandKind::Text)next=c;
+        next.text=text->toPlainText().toUtf8().toStdString();
+        if(!editDialogue(parent,next))return false;c=std::move(next);return true;
+    }
     if(kind->currentIndex()>=44 && kind->currentIndex()<=47){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());next.index=0;next.value=1;
         if(c.kind==next.kind)next=c;

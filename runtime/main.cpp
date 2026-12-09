@@ -12,6 +12,7 @@
 #include "save_game.hpp"
 #include "audio_mixer.hpp"
 #include "followers.hpp"
+#include "dialogue_window.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -165,7 +166,7 @@ void drawMapVisuals(SDL_Renderer* r,const il::MapVisuals& visuals,const il::Data
         require(SDL_SetRenderDrawColor(r,28,38,54,255));require(SDL_RenderDebugText(r,p->x-static_cast<float>(std::char_traits<char>::length(label))*4,y+9,label));
     }
 }
-void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes,const std::map<const il::EventPage*,TexturePtr>& npcTextures,const il::ScreenEffects& screen,const il::Pictures& pictures,const std::map<int,TexturePtr>& pictureTextures,const il::MapVisuals& visuals,const il::Database& db,const std::map<il::RecordId,TexturePtr>& mapAnimationTextures,const il::Followers& followers,const std::map<il::RecordId,TexturePtr>& actorMapTextures,const il::Vehicles& vehicles,const std::vector<il::VehicleDefinition>& vehicleDefs,const std::map<il::VehicleKind,TexturePtr>& vehicleTextures) {
+void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes,const std::map<const il::EventPage*,TexturePtr>& npcTextures,const il::ScreenEffects& screen,const il::Pictures& pictures,const std::map<int,TexturePtr>& pictureTextures,const il::MapVisuals& visuals,const il::Database& db,const std::map<il::RecordId,TexturePtr>& mapAnimationTextures,const il::Followers& followers,const std::map<il::RecordId,TexturePtr>& actorMapTextures,const il::Vehicles& vehicles,const std::vector<il::VehicleDefinition>& vehicleDefs,const std::map<il::VehicleKind,TexturePtr>& vehicleTextures,il::DialogueWindow& dialogueWindow) {
     auto camera=player?il::followCamera(player->visualX(),player->visualY(),map.width(),map.height(),tileSize,viewW,viewH):il::Camera{0,0};
     camera=visuals.camera(camera,static_cast<float>(map.width()*tileSize-viewW),static_cast<float>(map.height()*tileSize-viewH));
     camera.x=std::floor(camera.x)-screen.shake();camera.y=std::floor(camera.y);
@@ -258,35 +259,9 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
         }
     }
     screenColor(r,screen.tint());drawScreenWeather(r,screen);drawMapVisuals(r,visuals,db,mapAnimationTextures,player,characterSize,events,mapId,sequence.state,routes,camera);drawPictures(r,pictures,pictureTextures);
-    if(!sequence.message.empty()){
-        solid(r,{16,viewH-154,viewW-32,138},16,24,36,240);
-        require(SDL_SetRenderDrawColor(r,245,245,245,255));
-        // SDL debug font is a temporary ASCII-only renderer.
-        std::string line;int row=0;
-        auto flush=[&]{if(row<12)require(SDL_RenderDebugText(r,28,viewH-140+row*9,line.c_str()));line.clear();++row;};
-        for(unsigned char ch:sequence.message){
-            if(ch=='\n'){flush();continue;}
-            if((ch&0xc0)==0x80)continue;
-            line+=ch>=32 && ch<127?static_cast<char>(ch):'?';
-            if(line.size()>=92)flush();
-        }
-        if(!line.empty())flush();
-        require(SDL_RenderDebugText(r,28,viewH-25,"Enter / Space: continue"));
-    }
-    if(!sequence.choices.empty()){
-        solid(r,{viewW-390,viewH-142,374,126},16,24,36,245);
-        require(SDL_SetRenderDrawColor(r,245,245,245,255));
-        for(std::size_t i=0;i<sequence.choices.size();++i){
-            std::string line=std::to_string(i+1)+". ";
-            for(unsigned char ch:sequence.choices[i]){
-                if((ch&0xc0)==0x80)continue;
-                line+=ch>=32 && ch<127?static_cast<char>(ch):'?';
-            }
-            if(line.size()>44)line.resize(44);
-            require(SDL_RenderDebugText(r,viewW-378,viewH-130+static_cast<float>(i)*19,line.c_str()));
-        }
-        require(SDL_RenderDebugText(r,viewW-378,viewH-28,"Choose with number keys 1-4"));
-    }
+    dialogueWindow.sync(sequence,0);
+    const auto portrait=pictureTextures.find(sequence.dialogue.portrait);
+    dialogueWindow.draw(r,portrait==pictureTextures.end()?nullptr:portrait->second.get());
     screenColor(r,screen.flash());screenColor(r,{0,0,0,screen.fade()});
     require(SDL_RenderPresent(r));
 }
@@ -746,6 +721,7 @@ int main(int argc,char** argv){
             if(c.kind==il::CommandKind::ChangeFollowers)followers.setVisible(c.value!=0);
             else if(player)followers.gather(*player,partyOrder());
         };
+        il::DialogueWindow dialogueWindow;
         il::ScreenEffects screenEffects;
         il::MapVisuals mapVisuals;std::map<il::RecordId,TexturePtr> mapAnimationTextures;
         il::Pictures pictures;std::map<int,TexturePtr> pictureTextures;
@@ -822,7 +798,7 @@ int main(int argc,char** argv){
                 const auto def=std::find_if(document.vehicles.begin(),document.vehicles.end(),[&](const auto& v){return v.kind==*vehicles.aboard();});
                 if(it!=vehicleTextures.end()&&def!=document.vehicles.end()){leaderTexture=it->second.get();leaderSize=il::characterSheetSize(def->png);}
             }
-            render(renderer.get(),textures,*map,document.properties,player,tick,leaderTexture,leaderSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures,mapVisuals,document.database,mapAnimationTextures,followers,actorMapTextures,vehicles,document.vehicles,vehicleTextures);
+            render(renderer.get(),textures,*map,document.properties,player,tick,leaderTexture,leaderSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures,mapVisuals,document.database,mapAnimationTextures,followers,actorMapTextures,vehicles,document.vehicles,vehicleTextures,dialogueWindow);
         };
         const auto slotsAvailable=[&]{
             std::array<bool,3> slots{};
@@ -843,7 +819,8 @@ int main(int argc,char** argv){
             pictureTextures.emplace(999,BattleGraphics::load(renderer.get(),document.characterPng));
             mapVisuals.showBalloon(0,1,800);mapVisuals.tick(100);
             il::PictureCommand p;p.asset=999;p.x=100;p.y=100;p.opacity=200;pictures.apply(il::PictureOp::Show,1,p);
-            renderMap(0);
+            sequence.message="Ol\xC3\xA1! A\xC3\xA7\xC3\xA3o e di\xC3\xA1logo.";sequence.dialogue.speaker="Guide";sequence.dialogue.speed=0;
+            renderMap(0);sequence.dismissMessage();
             screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();followers.reset();followers.setVisible(document.database.system.showFollowers);
         }
         bool running=true;
@@ -1108,7 +1085,8 @@ int main(int argc,char** argv){
                 const bool busy=sequence.active() || autorunStarted || routeWasActive;
                 if(autorunStarted){action=false;choice=-1;}
                 if(choice>=0 && !sequence.choices.empty())sequence.choose(static_cast<std::size_t>(choice));
-                if(choice<0 && action && !sequence.message.empty())sequence.dismissMessage();
+                dialogueWindow.sync(sequence,elapsed);
+                if(choice<0 && action && !sequence.message.empty()){if(!dialogueWindow.confirm())sequence.dismissMessage();}
                 else if(action && !busy && !player->moving()){
                     const auto result=vehicles.toggle(*player,mapId,*map,document.properties,document.events,sequence.state);
                     if(result==il::Boarding::Changed){followers.gather(*player,partyOrder());pendingEncounter.reset();encounterClock.reset();}

@@ -119,7 +119,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     command.kind==CommandKind::Choice || command.kind==CommandKind::Transfer || command.kind==CommandKind::Script || command.kind==CommandKind::Battle || command.kind==CommandKind::ChangeGold || command.kind==CommandKind::ChangeItem || command.kind==CommandKind::ChangeExp || command.kind==CommandKind::Shop || static_cast<int>(command.kind)>=static_cast<int>(CommandKind::ChangePartyMember)))
                     throw std::invalid_argument("Parallel pages cannot show text, choices or transfer");
                 switch(command.kind){
-                    case CommandKind::Text:break;
+                    case CommandKind::Text:if(!validDialogue(command.dialogue))throw std::invalid_argument("Invalid dialogue options");break;
                     case CommandKind::Transfer:if(!command.target)throw std::invalid_argument("Missing transfer");break;
                     case CommandKind::IfSwitch:case CommandKind::Switch:if(!validIndex(command.index) || (command.value!=0 && command.value!=1))throw std::invalid_argument("Invalid switch");break;
                     case CommandKind::IfVariable:case CommandKind::IfVariableEqual:case CommandKind::SetVariable:case CommandKind::AddVariable:
@@ -254,7 +254,7 @@ bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell c,const Game
 }
 void EventSequence::reset(){
     gameState()=GameState{};
-    message.clear();transfer.reset();choices.clear();waitMs=0;
+    message.clear();dialogue={};++messageSerial;transfer.reset();choices.clear();waitMs=0;
     battleRequest.reset();shopRequest.reset();moveRoute.reset();commands_.clear();cursor_=0;event_=0;choiceVariable_=0;
 }
 void EventSequence::begin(const MapEvent& event) {
@@ -287,7 +287,8 @@ void EventSequence::advance(){
     while(message.empty() && !transfer && choices.empty() && !battleRequest && !shopRequest && !moveRoute && waitMs==0 && cursor_<commands_.size()){
         const auto& c=commands_[cursor_++];
         switch(c.kind){
-            case CommandKind::Text:message=c.text;break;
+            case CommandKind::Text:
+                dialogue=c.dialogue;message=expandDialogue(c.text,[&](int id){return gameState().variables[id];});++messageSerial;break;
             case CommandKind::Transfer:transfer=c.target;break;
             case CommandKind::Switch:if(validIndex(c.index))gameState().switches[c.index]=c.value!=0;break;
             case CommandKind::SetVariable:if(validIndex(c.index))gameState().variables[c.index]=std::clamp(c.value,-maxGameNumber,maxGameNumber);break;

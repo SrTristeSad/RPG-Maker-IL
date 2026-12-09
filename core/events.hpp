@@ -4,6 +4,7 @@
 #include "screen_effects.hpp"
 #include "pictures.hpp"
 #include "map_visuals.hpp"
+#include "dialogue.hpp"
 #include <array>
 #include <functional>
 #include <map>
@@ -27,6 +28,7 @@ struct EventCommand {
     PictureCommand picture{};
     int routeMotionMs=160;
     int effectMs=800;
+    DialogueOptions dialogue{};
 };
 struct CommonEvent {
     int id;
@@ -105,6 +107,8 @@ struct EventSequence {
     std::function<void(const EventCommand&)> followerHandler;
     std::function<int(const EventCommand&,EventId)> mapVisualHandler; // duration, negative if target unavailable
     std::string message;
+    DialogueOptions dialogue{};
+    std::uint64_t messageSerial=0;
     std::optional<PlayerStart> transfer;
     std::vector<std::string> choices;
     int waitMs=0;
@@ -120,7 +124,7 @@ struct EventSequence {
     void reset(); // reset session and interpreter, retaining callbacks
     void begin(const MapEvent& event);
     void advance();
-    void dismissMessage() {message.clear();advance();}
+    void dismissMessage() {message.clear();dialogue={};++messageSerial;advance();}
     std::optional<PlayerStart> takeTransfer();
 private:
     GameState* shared_=nullptr;
