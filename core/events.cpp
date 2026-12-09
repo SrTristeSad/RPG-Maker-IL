@@ -129,7 +129,19 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
-                    case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
+                    case CommandKind::SetMoveRoute:
+                        if(command.index<0 || command.index>maxGameValues || command.value<160 || command.value>60000 ||
+                           command.extra<0 || command.extra>3 || command.text.empty() || command.text.size()>128 ||
+                           command.text.find_first_not_of("DLRUdlruW")!=std::string::npos)
+                            throw std::invalid_argument("Invalid forced move route");
+                        if(!(command.extra&2) && command.index>0 &&
+                           std::none_of(events.begin(),events.end(),[&](const auto& target){
+                               return target.id==static_cast<EventId>(command.index) && (n>=events.size() || target.map==e.map);
+                           }))throw std::invalid_argument("Move route references a missing event on this map");
+                        break;
+                    case CommandKind::SetMoveRoute:
+                moveRoute=ForcedRoute{(c.extra&2)?event_:static_cast<EventId>(c.index),c.text,c.value,(c.extra&1)!=0};break;
+            case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
                         if(!validPictureCommand(static_cast<PictureOp>(static_cast<int>(command.kind)-static_cast<int>(CommandKind::ShowPicture)),command.index,command.picture))
                             throw std::invalid_argument("Invalid picture command");break;
                     case CommandKind::FadeOut:case CommandKind::FadeIn:case CommandKind::FlashScreen:
@@ -229,7 +241,7 @@ bool eventBlocks(const std::vector<MapEvent>& events,MapId map,Cell c,const Game
 void EventSequence::reset(){
     gameState()=GameState{};
     message.clear();transfer.reset();choices.clear();waitMs=0;
-    battleRequest.reset();shopRequest.reset();commands_.clear();cursor_=0;event_=0;choiceVariable_=0;
+    battleRequest.reset();shopRequest.reset();moveRoute.reset();commands_.clear();cursor_=0;event_=0;choiceVariable_=0;
 }
 void EventSequence::begin(const MapEvent& event) {
     if(active())return;
@@ -258,7 +270,7 @@ void EventSequence::tick(int elapsedMs){
     advance();
 }
 void EventSequence::advance(){
-    while(message.empty() && !transfer && choices.empty() && !battleRequest && !shopRequest && waitMs==0 && cursor_<commands_.size()){
+    while(message.empty() && !transfer && choices.empty() && !battleRequest && !shopRequest && !moveRoute && waitMs==0 && cursor_<commands_.size()){
         const auto& c=commands_[cursor_++];
         switch(c.kind){
             case CommandKind::Text:message=c.text;break;
@@ -307,6 +319,13 @@ void EventSequence::advance(){
             }
         }
     }
+}
+bool EventSequence::finishMoveRoute(bool success){
+    if(!moveRoute)return false;
+    moveRoute.reset();
+    if(success)advance();
+    else{cursor_=commands_.size();message="Movement route blocked or target unavailable.";}
+    return true;
 }
 bool EventSequence::finishShop(){if(!shopRequest)return false;shopRequest.reset();advance();return true;}
 bool EventSequence::finishBattle(int result){

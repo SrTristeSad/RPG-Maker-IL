@@ -959,18 +959,24 @@ int main(int argc,char** argv){
             if(player){
                 const bool wasMoving=player->moving();
                 player->update(std::min(0.1f,static_cast<float>(now-last)/1000.f));
-                if(wasMoving && !player->moving()){
+                if(wasMoving && !player->moving() && !sequence.moveRoute){
                     if(const auto* e=il::eventAt(document.events,mapId,player->cell());e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
                     if(document.database.system.encountersEnabled && !sequence.active() && !party.actors.empty())pendingEncounter=encounterClock.step(document.encounters,mapId,map->region(player->cell().x,player->cell().y));
                 }
-                sequence.tick(elapsed);
+                const bool routeWasActive=sequence.moveRoute.has_value();
+                if(sequence.moveRoute){
+                    const auto result=il::advanceForcedRoute(*sequence.moveRoute,*player,routes,document.events,mapId,*map,document.properties,sequence.state,elapsed);
+                    if(result!=il::RouteResult::Running)sequence.finishMoveRoute(result==il::RouteResult::Complete);
+                }
+                if(!routeWasActive)sequence.tick(elapsed);
+                if(routeWasActive){action=false;choice=-1;}
                 bool autorunStarted=false;
                 if(!sequence.active() && !player->moving()){
                     for(const auto& e:document.events)if(e.map==mapId && il::eventTriggered(e,sequence.state,il::EventTrigger::Autorun)){
                         sequence.begin(e);autorunStarted=true;break;
                     }
                 }
-                const bool busy=sequence.active() || autorunStarted;
+                const bool busy=sequence.active() || autorunStarted || routeWasActive;
                 if(autorunStarted){action=false;choice=-1;}
                 if(choice>=0 && !sequence.choices.empty())sequence.choose(static_cast<std::size_t>(choice));
                 if(choice<0 && action && !sequence.message.empty())sequence.dismissMessage();

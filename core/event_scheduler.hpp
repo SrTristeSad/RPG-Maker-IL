@@ -28,6 +28,9 @@ public:
               const TileProperties& properties,const GameState& state,
               std::optional<Cell> player,int elapsedMs,bool paused);
     void reset() noexcept {progress_.clear();}
+    bool moving(EventId event) const noexcept;
+    bool force(std::vector<MapEvent>& events,MapId map,const MapGrid& grid,const TileProperties& properties,
+               const GameState& state,std::optional<Cell> player,EventId id,Direction direction,bool turnOnly);
     Direction facing(EventId event) const noexcept;
     float visualX(const MapEvent& event) const noexcept;
     float visualY(const MapEvent& event) const noexcept;
@@ -46,4 +49,9 @@ private:
     std::mt19937 random_{0x494c};
     static constexpr int motionDuration=160;
 };
+enum class RouteResult { Running, Complete, Blocked };
+// Call after updating player and NPC interpolation. Never triggers touch events.
+RouteResult advanceForcedRoute(ForcedRoute& route,Player& player,NpcRoutes& npcs,
+    std::vector<MapEvent>& events,MapId map,const MapGrid& grid,const TileProperties& properties,
+    const GameState& state,int elapsedMs);
 }

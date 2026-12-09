@@ -376,7 +376,7 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),42));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),43));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
             if(c.contains("picture")){

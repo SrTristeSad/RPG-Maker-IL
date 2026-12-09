@@ -36,13 +36,13 @@ void NpcRoutes::tick(std::vector<MapEvent>& events,MapId map,const MapGrid& grid
     for(auto& e:events){
         if(e.map!=map)continue;
         const auto* page=activePage(e,state);
-        if(!page || (page->movement==NpcMovement::Custom && page->route.empty())){
-            progress_.erase(e.id);continue;
-        }
+        if(!eventVisible(e,state)){progress_.erase(e.id);continue;}
+        const bool autonomous=page && (page->movement!=NpcMovement::Custom || !page->route.empty());
+        if(!autonomous && !progress_.count(e.id))continue;
         auto& p=progress_[e.id];
         if(p.page!=page)p=Progress{page};
         p.motionMs=std::min(motionDuration,p.motionMs+delta);
-        if(paused)continue;
+        if(paused || !autonomous)continue;
         if(page->movement==NpcMovement::Custom && p.index>=page->route.size())continue;
         p.elapsed+=delta;
         if(p.elapsed<page->routeInterval || p.motionMs<motionDuration)continue;
@@ -83,6 +83,48 @@ void NpcRoutes::tick(std::vector<MapEvent>& events,MapId map,const MapGrid& grid
             if(p.index==page->route.size() && page->repeatRoute)p.index=0;
         }
     }
+}
+bool NpcRoutes::moving(EventId id) const noexcept{
+    const auto it=progress_.find(id);return it!=progress_.end() && it->second.motionMs<motionDuration;
+}
+bool NpcRoutes::force(std::vector<MapEvent>& events,MapId map,const MapGrid& grid,const TileProperties& properties,
+                      const GameState& state,std::optional<Cell> player,EventId id,Direction direction,bool turnOnly){
+    auto it=std::find_if(events.begin(),events.end(),[&](const auto& e){return e.id==id && e.map==map;});
+    if(it==events.end() || !eventVisible(*it,state) || moving(id))return false;
+    auto& p=progress_[id];const auto* page=activePage(*it,state);if(p.page!=page)p=Progress{page};
+    p.direction=direction;
+    if(turnOnly)return true;
+    const auto next=adjacentCell(it->cell,direction);
+    if((player && same(*player,next)) || !canStep(grid,properties,it->cell.x,it->cell.y,direction))return false;
+    for(const auto& other:events){
+        if(other.id==id || other.map!=map)continue;
+        if(same(other.cell,next))return false;
+        const auto progress=progress_.find(other.id);
+        if(progress!=progress_.end() && progress->second.motionMs<motionDuration && same(progress->second.from,next))return false;
+    }
+    p.from=it->cell;it->cell=next;p.motionMs=0;return true;
+}
+RouteResult advanceForcedRoute(ForcedRoute& route,Player& player,NpcRoutes& npcs,
+    std::vector<MapEvent>& events,MapId map,const MapGrid& grid,const TileProperties& properties,
+    const GameState& state,int elapsedMs){
+    if(route.event && std::none_of(events.begin(),events.end(),[&](const auto& e){return e.id==route.event && e.map==map && eventVisible(e,state);}))
+        return RouteResult::Blocked;
+    route.remaining=std::max(0,route.remaining-std::clamp(elapsedMs,0,1000));
+    if(route.remaining>0 || player.moving() || (route.event && npcs.moving(route.event)))return RouteResult::Running;
+    if(route.cursor>=route.steps.size())return RouteResult::Complete;
+    const char step=route.steps[route.cursor++];
+    route.remaining=route.interval;
+    if(step=='W')return RouteResult::Running;
+    const bool turnOnly=step=='d'||step=='l'||step=='r'||step=='u';
+    const auto direction=routeDirection(turnOnly?static_cast<char>(step-'a'+'A'):step);
+    bool ok=false;
+    if(route.event)ok=npcs.force(events,map,grid,properties,state,player.cell(),route.event,direction,turnOnly);
+    else{
+        player.face(direction);
+        const auto next=adjacentCell(player.cell(),direction);
+        ok=turnOnly || (!eventBlocks(events,map,next,state) && !npcs.occupiesPrevious(events,map,next,state) && player.step(grid,properties,direction));
+    }
+    return ok || route.skipBlocked?RouteResult::Running:RouteResult::Blocked;
 }
 Direction NpcRoutes::facing(EventId event) const noexcept{
     const auto it=progress_.find(event);return it==progress_.end()?Direction::Down:it->second.direction;

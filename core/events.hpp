@@ -15,14 +15,14 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE, FadeOut, FadeIn, FlashScreen, ShakeScreen, TintScreen, WeatherEffect, ShowPicture, MovePicture, RotatePicture, TintPicture, ErasePicture, SetMoveRoute };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
     std::optional<PlayerStart> target{};
     int index=1,value=0;
     std::vector<ShopGood> goods{};
-    int extra=0; // HP knockout flag or equipment slot
+    int extra=0; // command-specific flags
     PictureCommand picture{};
 };
 struct CommonEvent {
@@ -83,6 +83,14 @@ constexpr std::size_t maxScriptBytes=8192;
 using ScriptRunner=std::string(*)(std::string_view,GameState&,EventId);
 struct BattleRequest {int troopId,resultVariable;bool allowEscape=false;};
 struct ShopRequest {std::vector<ShopGood> goods;bool purchaseOnly=false;};
+struct ForcedRoute {
+    EventId event=0; // 0 = player
+    std::string steps;
+    int interval=160;
+    bool skipBlocked=false;
+    std::size_t cursor=0;
+    int remaining=0;
+};
 struct EventSequence {
     explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}
     GameState state;
@@ -98,9 +106,11 @@ struct EventSequence {
     bool finishBattle(int result);
     std::optional<ShopRequest> shopRequest;
     bool finishShop();
+    std::optional<ForcedRoute> moveRoute;
+    bool finishMoveRoute(bool success);
     bool choose(std::size_t index);
     void tick(int elapsedMs);
-    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || shopRequest.has_value() || cursor_<commands_.size();}
+    bool active() const noexcept {return !message.empty() || transfer.has_value() || !choices.empty() || waitMs>0 || battleRequest.has_value() || shopRequest.has_value() || moveRoute.has_value() || cursor_<commands_.size();}
     void reset(); // reset session and interpreter, retaining callbacks
     void begin(const MapEvent& event);
     void advance();

@@ -44,8 +44,9 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::ChangeWeapon:return QStringLiteral("Change Weapon %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::ChangeArmor:return QStringLiteral("Change Armor %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::Shop:return QStringLiteral("Shop Processing (%1 goods)").arg(static_cast<int>(c.goods.size()));
+        case il::CommandKind::SetMoveRoute:return QStringLiteral("Set Movement Route: %1 (%2)").arg((c.extra&2)?QStringLiteral("This Event"):c.index==0?QStringLiteral("Player"):QString::number(c.index)).arg(str(c.text).left(40));
         case il::CommandKind::ShowPicture:case il::CommandKind::MovePicture:case il::CommandKind::RotatePicture:case il::CommandKind::TintPicture:case il::CommandKind::ErasePicture:
-            return QStringLiteral("%1: #%2").arg(QStringList{"Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture"}.at(static_cast<int>(c.kind)-38)).arg(c.index);
+            return QStringLiteral("%1: #%2").arg(QStringList{"Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route"}.at(static_cast<int>(c.kind)-38)).arg(c.index);
         case il::CommandKind::FadeOut:case il::CommandKind::FadeIn:case il::CommandKind::FlashScreen:case il::CommandKind::ShakeScreen:case il::CommandKind::TintScreen:case il::CommandKind::WeatherEffect:
             return QStringLiteral("%1: %2 / %3%4").arg(QStringList{"Fade Out","Fade In","Flash Screen","Shake Screen","Tint Screen","Weather"}.at(static_cast<int>(c.kind)-32)).arg(c.index).arg(c.value).arg(c.extra?" (wait)":"");
         case il::CommandKind::PlayBGM:case il::CommandKind::PlayBGS:case il::CommandKind::PlayME:case il::CommandKind::PlaySE:
@@ -150,7 +151,8 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
             value->setToolTip(k==37?"Weather intensity 0-100":"Duration in milliseconds (0 immediate)");
             extra->setToolTip("1 waits for effect to finish; 0 continues immediately");
         }
-        if(k>=38){index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
+        if(k>=38 && k<=42){index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
+        if(k==43){text->setEnabled(true);text->setPlaceholderText("D L R U = step, d l r u = turn, W = wait. No spaces.");index->setRange(0,il::maxGameValues);value->setRange(160,60000);extra->setEnabled(true);extra->setRange(0,3);index->setToolTip("0 Player; otherwise event ID on this map");value->setToolTip("Interval per step (ms)");extra->setToolTip("0 normal, 1 skip blocked, 2 this event, 3 this event + skip blocked");}
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);
@@ -166,7 +168,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
-    if(kind->currentIndex()>=38){
+    if(kind->currentIndex()>=38 && kind->currentIndex()<=42){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
         next.index=c.kind>=il::CommandKind::ShowPicture?c.index:1;
         if(c.kind==next.kind)next.picture=c.picture;
@@ -174,7 +176,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
         c=std::move(next);return true;
     }
     c={};c.kind=static_cast<il::CommandKind>(kind->currentIndex());c.index=index->value();c.value=value->value();c.extra=extra->isEnabled()?extra->value():0;
-    if(c.kind==il::CommandKind::Text || c.kind==il::CommandKind::Choice || c.kind==il::CommandKind::Script)c.text=text->toPlainText().toUtf8().toStdString();
+    if(c.kind==il::CommandKind::Text || c.kind==il::CommandKind::Choice || c.kind==il::CommandKind::Script || c.kind==il::CommandKind::SetMoveRoute)c.text=text->toPlainText().toUtf8().toStdString();
     if(c.kind==il::CommandKind::Shop)c.goods=std::move(goods);
     if(c.kind==il::CommandKind::Transfer)c.target=il::PlayerStart{target->currentData().toUInt(),{tx->value(),ty->value()}};
     return true;
