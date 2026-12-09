@@ -129,6 +129,8 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::PlayBGM:case CommandKind::PlayBGS:case CommandKind::PlayME:case CommandKind::PlaySE:
+                        if(command.index<0 || command.index>maxGameValues || command.value<0 || command.value>100)throw std::invalid_argument("Invalid audio command");break;
                     case CommandKind::ChangeGold:if(!validNumber(command.value))throw std::invalid_argument("Invalid gold change");break;
                     case CommandKind::ChangeItem:if(!validIndex(command.index) || command.value < -99 || command.value>99)throw std::invalid_argument("Invalid item change");break;
                     case CommandKind::ChangeExp:if(command.value<0 || !validNumber(command.value))throw std::invalid_argument("Invalid EXP reward");break;
@@ -268,6 +270,8 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::PlayBGM:case CommandKind::PlayBGS:case CommandKind::PlayME:case CommandKind::PlaySE:
+                if(audioHandler)audioHandler(c);break;
             case CommandKind::ChangePartyMember:case CommandKind::ChangeHP:case CommandKind::ChangeMP:
             case CommandKind::RecoverAll:case CommandKind::ChangeState:case CommandKind::ChangeEquipment:
             case CommandKind::ChangeWeapon:case CommandKind::ChangeArmor:

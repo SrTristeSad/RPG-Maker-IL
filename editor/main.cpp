@@ -30,6 +30,8 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QListWidget>
+#include <QPushButton>
 #include <map>
 #include <algorithm>
 #include <QFile>
@@ -153,6 +155,7 @@ public:
         character_=game->addAction("Import Player Sprite...");
         party_=game->addAction("Starting Party...");
         encounters_=game->addAction("Map Encounters...");
+        audio_=game->addAction("Audio Library...");connect(audio_,&QAction::triggered,this,[this]{editAudio();});
         connect(encounters_,&QAction::triggered,this,[this]{editEncounters();});
         connect(party_,&QAction::triggered,this,[this]{editStartingParty();});
         connect(startPosition_,&QAction::triggered,this,[this]{setPlayerStart();});
@@ -263,7 +266,7 @@ private:
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
-    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr;
+    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
@@ -283,6 +286,7 @@ private:
         character_->setEnabled(open);
         party_->setEnabled(open);
         encounters_->setEnabled(open);
+        audio_->setEnabled(open);
         mapNew_->setEnabled(open);
         mapEdit_->setEnabled(open);
         mapCopy_->setEnabled(open);
@@ -554,6 +558,54 @@ private:
         } catch (const std::exception& error) { showError("Tileset import failed",error); }
     }
 
+    void editAudio(){
+        if(!document_)return;
+        auto staged=document_->audio;
+        QDialog dialog(this);dialog.setWindowTitle("Audio Library");dialog.resize(600,500);
+        auto* layout=new QVBoxLayout(&dialog);auto* list=new QListWidget;layout->addWidget(list,1);
+        auto* row=new QHBoxLayout;layout->addLayout(row);
+        auto* import=new QPushButton("Import WAV");auto* remove=new QPushButton("Delete");
+        row->addWidget(import);row->addWidget(remove);
+        auto* form=new QFormLayout;layout->addLayout(form);
+        std::array<QComboBox*,4> music{};
+        const char* labels[]={"Title BGM","Map BGM","Battle BGM","Game Over BGM"};
+        for(std::size_t i=0;i<4;++i){music[i]=new QComboBox;form->addRow(labels[i],music[i]);}
+        auto sync=[&]{for(std::size_t i=0;i<4;++i)staged.sceneMusic[i]=music[i]->currentData().toInt();};
+        auto rebuild=[&]{
+            list->clear();
+            for(const auto& clip:staged.clips)list->addItem(QStringLiteral("%1: %2 (%3 KiB)").arg(clip.id).arg(fromUtf8(clip.name)).arg(static_cast<int>(clip.wav.size()/1024)));
+            for(std::size_t i=0;i<4;++i){
+                music[i]->clear();music[i]->addItem("(None)",0);
+                for(const auto& clip:staged.clips)music[i]->addItem(fromUtf8(clip.name),clip.id);
+                music[i]->setCurrentIndex(music[i]->findData(staged.sceneMusic[i]));
+            }
+        };
+        connect(import,&QPushButton::clicked,&dialog,[&]{
+            const auto path=QFileDialog::getOpenFileName(&dialog,"Import WAV",{},"WAV (*.wav)");if(path.isEmpty())return;
+            try{
+                sync();QFile file(path);
+                if(!file.open(QIODevice::ReadOnly)||file.size()>static_cast<qint64>(il::maxAudioClipBytes))throw std::invalid_argument("WAV too large or unreadable");
+                const auto bytes=file.read(static_cast<qint64>(il::maxAudioClipBytes)+1);
+                int id=1;while(il::findAudio(staged,id))++id;
+                auto next=staged;next.clips.push_back({id,QFileInfo(path).completeBaseName().toUtf8().toStdString(),std::string(bytes.constData(),static_cast<std::size_t>(bytes.size()))});
+                il::validateAudio(next);staged=std::move(next);rebuild();
+            }catch(const std::exception& e){QMessageBox::warning(&dialog,"Audio",QString::fromUtf8(e.what()));}
+        });
+        connect(remove,&QPushButton::clicked,&dialog,[&]{
+            const int i=list->currentRow();if(i<0)return;sync();
+            const int id=staged.clips[i].id;
+            for(auto& musicId:staged.sceneMusic)if(musicId==id)musicId=0;
+            staged.clips.erase(staged.clips.begin()+i);rebuild();
+        });
+        layout->addWidget(new QLabel("PCM 16-bit WAV, mono/stereo, 8-48 kHz. 2 MiB per clip; 4 MiB total."));
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        rebuild();if(dialog.exec()!=QDialog::Accepted)return;sync();
+        auto old=std::move(document_->audio);document_->audio=std::move(staged);
+        try{il::validateRpgReferences(*document_);dirty_=true;refresh();}
+        catch(const std::exception& e){document_->audio=std::move(old);QMessageBox::warning(this,"Audio",QString::fromUtf8(e.what()));}
+    }
     void editEncounters(){
         if(!document_)return;
         auto next=document_->encounters;

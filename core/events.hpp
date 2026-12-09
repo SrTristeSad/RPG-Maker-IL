@@ -13,7 +13,7 @@ enum class EventTrigger { Action, Touch, Autorun, Parallel };
 constexpr int maxGameValues=999;
 constexpr int maxGameNumber=999999999;
 constexpr std::size_t maxEventPages=16,maxEventCommands=128;
-enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor };
+enum class CommandKind { Text, Transfer, Switch, SetVariable, AddVariable, SelfSwitch, IfSwitch, IfVariable, Else, End, Wait, Choice, IfVariableEqual, CallCommon, Script, Battle, ChangeGold, ChangeItem, ChangeExp, Shop, ChangePartyMember, ChangeHP, ChangeMP, RecoverAll, ChangeState, ChangeEquipment, ChangeWeapon, ChangeArmor, PlayBGM, PlayBGS, PlayME, PlaySE };
 struct EventCommand {
     CommandKind kind=CommandKind::Text;
     std::string text{};
@@ -84,6 +84,7 @@ struct EventSequence {
     explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}
     GameState state;
     std::function<bool(const EventCommand&)> rewardHandler;
+    std::function<void(const EventCommand&)> audioHandler;
     std::string message;
     std::optional<PlayerStart> transfer;
     std::vector<std::string> choices;

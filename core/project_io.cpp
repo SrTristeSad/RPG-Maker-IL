@@ -32,8 +32,8 @@ std::string toHex(std::string_view bytes) {
     for (unsigned char b:bytes) { result+=digits[b>>4]; result+=digits[b&15]; }
     return result;
 }
-std::string fromHex(std::string_view hex) {
-    if (hex.size()%2 || hex.size()>maxTilesetBytes*2)
+std::string fromHex(std::string_view hex,std::size_t limit=maxTilesetBytes) {
+    if (hex.size()%2 || hex.size()>limit*2)
         throw std::invalid_argument("Invalid encoded PNG size");
     auto digit=[](char c)->unsigned {
         if (c>='0' && c<='9') return c-'0';
@@ -249,6 +249,9 @@ std::string encodeProject(const ProjectDocument& d) {
     for(const auto& s:d.database.states)states.push_back(Json{{"id",s.id},{"name",s.name},{"icon",s.icon},{"priority",s.priority},
         {"restriction",static_cast<int>(s.restriction)},{"minTurns",s.minTurns},{"maxTurns",s.maxTurns},{"removeAtBattleEnd",s.removeAtBattleEnd},{"rates",s.rates},{"hpRegen",s.hpRegen},{"mpRegen",s.mpRegen}});
     if(d.startingParty)root["startingParty"]=*d.startingParty;
+    Json audio=Json::array();
+    for(const auto& clip:d.audio.clips)audio.push_back(Json{{"id",clip.id},{"name",clip.name},{"wav",toHex(clip.wav)}});
+    root["audio"]=Json{{"clips",std::move(audio)},{"sceneMusic",d.audio.sceneMusic}};
     Json encounters=Json::array();
     for(const auto& table:d.encounters){
         Json entries=Json::array();
@@ -362,7 +365,7 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),27));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),31));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
             if(c.contains("target")){
@@ -586,6 +589,20 @@ ProjectDocument decodeProject(std::string_view text) {
             result.encounters.push_back(std::move(table));
         }
     }
+    if(root.contains("audio")){
+        const auto& audio=root.at("audio");const auto& clips=audio.at("clips");
+        if(!clips.is_array() || clips.size()>maxAudioClips)throw std::invalid_argument("Invalid audio library");
+        std::size_t total=0;
+        for(const auto& clip:clips){
+            auto wav=fromHex(clip.at("wav").get_ref<const std::string&>(),maxAudioClipBytes);
+            if(wav.size()>maxAudioLibraryBytes-total)throw std::invalid_argument("Audio library too large");
+            total+=wav.size();
+            result.audio.clips.push_back({static_cast<int>(integer(clip.at("id"),999)),clip.at("name").get<std::string>(),std::move(wav)});
+        }
+        const auto& music=audio.at("sceneMusic");
+        if(!music.is_array() || music.size()!=4)throw std::invalid_argument("Invalid scene music");
+        for(std::size_t i=0;i<4;++i)result.audio.sceneMusic[i]=static_cast<int>(integer(music.at(i),999));
+    }
     if(root.contains("startingParty")){
         const auto& list=root.at("startingParty");
         if(!list.is_array() || list.size()>4)throw std::invalid_argument("Invalid starting party");
@@ -610,8 +627,10 @@ void validateRpgReferences(const ProjectDocument& document){
         if(!findActor(document.database,ids[i]) || std::find(ids.begin(),ids.begin()+i,ids[i])!=ids.begin()+i)
             throw std::invalid_argument("Invalid or duplicate starting actor");
     validateEncounters(document.encounters,mapInfos(document),document.database);
+    validateAudio(document.audio);
     const auto check=[&](const std::vector<EventCommand>& commands){
         for(const auto& c:commands){
+            if(c.kind>=CommandKind::PlayBGM && c.kind<=CommandKind::PlaySE && c.index!=0 && !findAudio(document.audio,c.index))throw std::invalid_argument("Missing event audio clip");
             if(c.kind==CommandKind::Battle && !findTroop(document.database,static_cast<RecordId>(c.index)))
                 throw std::invalid_argument("Battle Processing references a missing troop");
             if(c.kind==CommandKind::Shop)validateShopGoods(document.database,c.goods);

@@ -8,6 +8,7 @@
 #include "events.hpp"
 #include "database.hpp"
 #include "encounters.hpp"
+#include "audio.hpp"
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -30,6 +31,7 @@ struct ProjectDocument {
     Database database{};
     std::optional<std::vector<RecordId>> startingParty{};
     std::vector<EncounterTable> encounters{};
+    AudioLibrary audio{};
 };
 void validateRpgReferences(const ProjectDocument& document);
 std::vector<RecordId> initialParty(const ProjectDocument& document);

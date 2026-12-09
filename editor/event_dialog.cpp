@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QImage>
 #include <QPixmap>
+#include <QStringList>
 namespace {
 QString str(const std::string& s){return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size()));}
 QString commandLabel(const il::EventCommand& c){
@@ -43,6 +44,8 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::ChangeWeapon:return QStringLiteral("Change Weapon %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::ChangeArmor:return QStringLiteral("Change Armor %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::Shop:return QStringLiteral("Shop Processing (%1 goods)").arg(static_cast<int>(c.goods.size()));
+        case il::CommandKind::PlayBGM:case il::CommandKind::PlayBGS:case il::CommandKind::PlayME:case il::CommandKind::PlaySE:
+            return QStringLiteral("%1: Audio %2, volume %3").arg(QStringList{"BGM","BGS","ME","SE"}.at(static_cast<int>(c.kind)-28)).arg(c.index).arg(c.value);
         case il::CommandKind::ChangeGold:return QStringLiteral("Change Gold: %1").arg(c.value);
         case il::CommandKind::ChangeItem:return QStringLiteral("Change Item %1: %2").arg(c.index).arg(c.value);
         case il::CommandKind::ChangeExp:return QStringLiteral("Change EXP: %1").arg(c.value);
@@ -84,7 +87,7 @@ bool editShopGoods(QWidget* parent,std::vector<il::ShopGood>& goods){
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -97,16 +100,17 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
         text->setPlaceholderText(k==14?"game.set_variable(1, 42)":k==11?"2-4 options, one per line":"Message");target->setEnabled(k==1);tx->setEnabled(k==1);ty->setEnabled(k==1);
         index->setEnabled((k>=2 && k<=7)||k==11||k==12||k==13||k==15||k==17||k>=20);
         value->setEnabled((k>=2 && k<=7)||k==10||k==12||(k>=15&&k!=23));
-        index->setRange(k>=21&&k<=24?0:1,k==5?4:il::maxGameValues);
+        index->setRange((k>=21&&k<=24)||k>=28?0:1,k==5?4:il::maxGameValues);
         extra->setEnabled(k==15||k==21||k==25);extra->setRange(0,k==25?4:1);
         const bool boolean=k==2||k==5||k==6||k==19||k==20;
         value->setRange(boolean||k==18?0:(k==10||k==15)?1:k==17?-99:-il::maxGameNumber,boolean?1:k==10?60000:k==15?il::maxGameValues:k==17?99:il::maxGameNumber);
         if(k==24)value->setRange(-il::maxGameValues,il::maxGameValues);
         if(k==25)value->setRange(0,il::maxGameValues);
         if(k==26||k==27)value->setRange(-99,99);
+        if(k>=28){value->setRange(0,100);}
         extra->setToolTip(k==15?"1 allows escape; 0 forbids":k==25?"0 weapon, 1 shield, 2 head, 3 body, 4 accessory":"1 permits knockout; 0 leaves at least 1 HP");
-        index->setToolTip(k>=20&&k<=25?"Actor ID; 0 = active party for HP/MP/recovery/state":k==15?"Troop ID from Database":"Switch, variable or common event ID");
-        value->setToolTip(k==20?"1 add, 0 remove":k==24?"Positive state ID adds; negative removes":k==25?"Equipment ID; 0 unequip":k==19?"0 = buy/sell, 1 = purchase only":k==15?"Result variable ID: 1 victory, 2 defeat, 3 escape, 0 error":"Command value");
+        index->setToolTip(k>=28?"Audio Library ID; 0 stops channel":k>=20&&k<=25?"Actor ID; 0 = active party for HP/MP/recovery/state":k==15?"Troop ID from Database":"Switch, variable or common event ID");
+        value->setToolTip(k>=28?"Volume 0-100":k==20?"1 add, 0 remove":k==24?"Positive state ID adds; negative removes":k==25?"Equipment ID; 0 unequip":k==19?"0 = buy/sell, 1 = purchase only":k==15?"Result variable ID: 1 victory, 2 defeat, 3 escape, 0 error":"Command value");
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);

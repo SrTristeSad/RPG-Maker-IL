@@ -10,6 +10,7 @@
 #include "lua_script.hpp"
 #include "battle.hpp"
 #include "save_game.hpp"
+#include "audio_mixer.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -232,6 +233,7 @@ struct FrontMenu {
     Screen optionsReturn=Screen::Title;
     int selected=0;
     bool fullscreen=false;
+    std::array<int,4> audioVolumes{100,100,100,100};
     std::string notice;
     void show(Screen next){screen=next;selected=0;notice.clear();}
 };
@@ -254,7 +256,9 @@ void renderFront(SDL_Renderer* r,const FrontMenu& menu,const il::ProjectDocument
             for(std::size_t i=0;i<available.size();++i)labels.push_back("Slot "+std::to_string(i+1)+(available[i]?" - Saved game":" - Empty"));
             labels.push_back("Back");break;
         case Screen::Options:labels={std::string("Fullscreen: ")+(menu.fullscreen?"ON":"OFF"),
-            std::string("Enemy HP bars: ")+(doc.database.system.showEnemyHP?"ON":"OFF"),"Back"};break;
+            std::string("Enemy HP bars: ")+(doc.database.system.showEnemyHP?"ON":"OFF")};
+            for(int i=0;i<4;++i)labels.push_back(std::string(std::array<const char*,4>{"BGM","BGS","ME","SE"}[i])+" Volume: "+std::to_string(menu.audioVolumes[i])+"%");
+            labels.push_back("Back");break;
         case Screen::GameOver:labels={"Return to Title","Quit"};break;
         case Screen::ReturnTitle:labels={"Cancel","Return to Title (unsaved progress will be lost)"};break;
         default:break;
@@ -525,6 +529,7 @@ int main(int argc,char** argv){
         const il::MapGrid* map=findMap(mapId);
         if(smoke){SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");SDL_SetHint(SDL_HINT_RENDER_DRIVER,"software");}
         require(SDL_Init(SDL_INIT_VIDEO));SDLSession session;
+        il::AudioMixer audio(document.audio,!smoke);
         SDL_Window* rawWindow=nullptr;SDL_Renderer* rawRenderer=nullptr;
         const bool created=SDL_CreateWindowAndRenderer(document.project.title.c_str(),viewW,viewH,smoke?SDL_WINDOW_HIDDEN:0,&rawWindow,&rawRenderer);
         std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(rawWindow,SDL_DestroyWindow);
@@ -623,6 +628,14 @@ int main(int argc,char** argv){
         FieldMenu field;ShopMenu shop;bool shopOpen=false;
         const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
         FrontMenu front;
+        int fieldMusic=document.audio.sceneMusic[1],fieldMusicVolume=100,fieldAmbient=0,fieldAmbientVolume=100;
+        int audioScene=-1;
+        sequence.audioHandler=[&](const il::EventCommand& c){
+            const auto channel=static_cast<il::AudioChannel>(static_cast<int>(c.kind)-static_cast<int>(il::CommandKind::PlayBGM));
+            if(channel==il::AudioChannel::BGM){fieldMusic=c.index;fieldMusicVolume=c.value;}
+            if(channel==il::AudioChannel::BGS){fieldAmbient=c.index;fieldAmbientVolume=c.value;}
+            audio.play(channel,c.index,c.value);
+        };
         // F12 editor launch supplies a map ID and bypasses the title for fast testing.
         if(smoke || argc!=2)front.show(Screen::Play);
         auto loadSlot=[&](std::size_t slot){
@@ -633,6 +646,7 @@ int main(int argc,char** argv){
             mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
             parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
             battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;shopOpen=false;shop=ShopMenu{};
+            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();
         };
         auto newGame=[&]{
             battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;
@@ -641,6 +655,7 @@ int main(int argc,char** argv){
             sequence.reset();parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
             mapId=originalMap;map=findMap(mapId);player=originalPlayer;
             party=il::createParty(document.database,startingActors);party.changeGold(document.database.system.startingGold);
+            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();
             front.show(Screen::Play);
         };
         const auto slotsAvailable=[&]{
@@ -682,17 +697,30 @@ int main(int argc,char** argv){
             }
             const auto now=SDL_GetTicks();
             const auto elapsed=static_cast<int>(std::min<Uint64>(now-last,100));
+            const int desiredScene=front.screen==Screen::GameOver?3:
+                (front.screen==Screen::Play || front.screen==Screen::ReturnTitle ||
+                (front.screen==Screen::Options && front.optionsReturn==Screen::Play))?(battle?2:1):0;
+            if(audioScene!=desiredScene){
+                audioScene=desiredScene;
+                audio.play(il::AudioChannel::ME,0);audio.play(il::AudioChannel::SE,0);
+                audio.play(il::AudioChannel::BGM,desiredScene==1?fieldMusic:document.audio.sceneMusic[desiredScene],desiredScene==1?fieldMusicVolume:100);
+                audio.play(il::AudioChannel::BGS,desiredScene==1?fieldAmbient:0,fieldAmbientVolume);
+            }
+            audio.update();
             if(!running)break;
             if(front.screen!=Screen::Play){
                 const auto available=slotsAvailable();
                 int maxSelection=0;
                 switch(front.screen){
                     case Screen::Title:case Screen::Continue:maxSelection=3;break;
-                    case Screen::Options:maxSelection=2;break;
+                    case Screen::Options:maxSelection=6;break;
                     case Screen::GameOver:case Screen::ReturnTitle:maxSelection=1;break;
                     default:break;
                 }
                 if(menuMove){front.selected=std::clamp(front.selected+menuMove,0,maxSelection);front.notice.clear();}
+                if(front.screen==Screen::Options && front.selected>=2 && front.selected<=5 && fieldMove){
+                    const auto i=front.selected-2;front.audioVolumes[i]=std::clamp(front.audioVolumes[i]+fieldMove*10,0,100);audio.setVolume(static_cast<il::AudioChannel>(i),front.audioVolumes[i]);
+                }
                 if(escape){
                     if(front.screen==Screen::Title)running=false;
                     else if(front.screen==Screen::Options)front.show(front.optionsReturn);
@@ -718,6 +746,7 @@ int main(int argc,char** argv){
                                 if(SDL_SetWindowFullscreen(window.get(),!front.fullscreen))front.fullscreen=!front.fullscreen;
                                 else front.notice=SDL_GetError();
                             }else if(selected==1)document.database.system.showEnemyHP=!document.database.system.showEnemyHP;
+                            else if(selected>=2 && selected<=5){const auto i=selected-2;front.audioVolumes[i]=(front.audioVolumes[i]+10)%110;audio.setVolume(static_cast<il::AudioChannel>(i),front.audioVolumes[i]);}
                             else front.show(front.optionsReturn);
                             break;
                         case Screen::GameOver:if(selected==0)front.show(Screen::Title);else running=false;break;
