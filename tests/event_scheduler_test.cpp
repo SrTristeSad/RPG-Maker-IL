@@ -85,5 +85,13 @@ int main(){
     sequence.begin(scene[0]);CHECK(sequence.moveRoute && sequence.moveRoute->event==4 && sequence.message.empty());
     sequence.tick(1000);CHECK(sequence.moveRoute);
     CHECK(sequence.finishMoveRoute(true) && sequence.message=="Finished");
+    Player jumper({0,0});ForcedRoute leap{0,"3",160,false,0,0,400};
+    CHECK(advanceForcedRoute(leap,jumper,forced,scene,1,grid,properties,state,0)==RouteResult::Running);
+    CHECK(jumper.cell().x==2 && jumper.visualX()==0);
+    jumper.update(0.2f);CHECK(jumper.moving() && jumper.visualX()>0.99f && jumper.visualX()<1.01f && jumper.jumpHeight()>23.f);
+    CHECK(advanceForcedRoute(leap,jumper,forced,scene,1,grid,properties,state,200)==RouteResult::Running);
+    jumper.update(0.2f);CHECK(!jumper.moving() && jumper.jumpHeight()==0);
+    CHECK(advanceForcedRoute(leap,jumper,forced,scene,1,grid,properties,state,200)==RouteResult::Complete);
+    Player fast({0,0});CHECK(fast.step(grid,properties,Direction::Down,80));fast.update(0.08f);CHECK(!fast.moving());
     std::cout<<"Parallel and route tests passed\n";
 }

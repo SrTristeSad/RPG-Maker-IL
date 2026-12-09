@@ -24,6 +24,7 @@ struct EventCommand {
     std::vector<ShopGood> goods{};
     int extra=0; // command-specific flags
     PictureCommand picture{};
+    int routeMotionMs=160;
 };
 struct CommonEvent {
     int id;
@@ -90,6 +91,7 @@ struct ForcedRoute {
     bool skipBlocked=false;
     std::size_t cursor=0;
     int remaining=0;
+    int motionMs=160;
 };
 struct EventSequence {
     explicit EventSequence(GameState* shared=nullptr,const CommonEvents* common=nullptr,ScriptRunner script=nullptr):shared_(shared),common_(common),script_(script){}

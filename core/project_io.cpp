@@ -186,6 +186,7 @@ std::string encodeProject(const ProjectDocument& d) {
                 for(const auto& command:page.commands){
                     Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind==CommandKind::SetMoveRoute)item["routeMotionMs"]=command.routeMotionMs;
                     if(command.kind>=CommandKind::ShowPicture && command.kind<=CommandKind::ErasePicture){
                         const auto& p=command.picture;
                         item["picture"]=Json::array({p.asset,p.x,p.y,p.scaleX,p.scaleY,p.opacity,p.origin,p.rotation,p.tint,p.duration,p.wait});
@@ -209,6 +210,7 @@ std::string encodeProject(const ProjectDocument& d) {
         for(const auto& command:e.commands){
             Json item={{"kind",static_cast<int>(command.kind)},{"text",command.text},{"index",command.index},{"value",command.value}};
                     if(command.extra)item["extra"]=command.extra;
+                    if(command.kind==CommandKind::SetMoveRoute)item["routeMotionMs"]=command.routeMotionMs;
                     if(command.kind>=CommandKind::ShowPicture && command.kind<=CommandKind::ErasePicture){
                         const auto& p=command.picture;
                         item["picture"]=Json::array({p.asset,p.x,p.y,p.scaleX,p.scaleY,p.opacity,p.origin,p.rotation,p.tint,p.duration,p.wait});
@@ -379,6 +381,7 @@ ProjectDocument decodeProject(std::string_view text) {
             command.kind=static_cast<CommandKind>(integer(c.at("kind"),43));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
+            if(c.contains("routeMotionMs"))command.routeMotionMs=static_cast<int>(integer(c.at("routeMotionMs"),2000));
             if(c.contains("picture")){
                 const auto& p=c.at("picture");if(!p.is_array()||p.size()!=11)throw std::invalid_argument("Invalid picture parameters");
                 command.picture={signedNumber(p.at(0)),signedNumber(p.at(1)),signedNumber(p.at(2)),signedNumber(p.at(3)),signedNumber(p.at(4)),signedNumber(p.at(5)),signedNumber(p.at(6)),signedNumber(p.at(7)),signedNumber(p.at(8)),signedNumber(p.at(9)),signedNumber(p.at(10))};

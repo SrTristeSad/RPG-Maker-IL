@@ -30,11 +30,12 @@ public:
     void reset() noexcept {progress_.clear();}
     bool moving(EventId event) const noexcept;
     bool force(std::vector<MapEvent>& events,MapId map,const MapGrid& grid,const TileProperties& properties,
-               const GameState& state,std::optional<Cell> player,EventId id,Direction direction,bool turnOnly);
+               const GameState& state,std::optional<Cell> player,EventId id,Direction direction,bool turnOnly,int motionMs=160,bool jump=false);
     Direction facing(EventId event) const noexcept;
     float visualX(const MapEvent& event) const noexcept;
     float visualY(const MapEvent& event) const noexcept;
     int animationColumn(EventId event) const noexcept;
+    float jumpHeight(EventId event) const noexcept;
     bool occupiesPrevious(const std::vector<MapEvent>& events,MapId map,Cell cell,const GameState& state) const noexcept;
 private:
     struct Progress {
@@ -43,7 +44,8 @@ private:
         int elapsed=0;
         Direction direction=Direction::Down;
         Cell from{};
-        int motionMs=160;
+        int motionMs=160,duration=160;
+        bool jumping=false;
     };
     std::map<EventId,Progress> progress_;
     std::mt19937 random_{0x494c};

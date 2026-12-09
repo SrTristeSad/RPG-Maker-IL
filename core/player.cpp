@@ -34,12 +34,12 @@ std::optional<Cell> findSpawn(const MapGrid& map,const TileProperties& p) {
     return {};
 }
 float Player::visualX() const noexcept {
-    return previous_.x+(cell_.x-previous_.x)*std::min(1.0f,elapsed_/stepTime);
+    return previous_.x+(cell_.x-previous_.x)*std::min(1.0f,elapsed_/duration_);
 }
 float Player::visualY() const noexcept {
-    return previous_.y+(cell_.y-previous_.y)*std::min(1.0f,elapsed_/stepTime);
+    return previous_.y+(cell_.y-previous_.y)*std::min(1.0f,elapsed_/duration_);
 }
-bool Player::step(const MapGrid& map,const TileProperties& properties,Direction d) {
+bool Player::step(const MapGrid& map,const TileProperties& properties,Direction d,int motionMs) {
     if(moving()) return false;
     if(!directionBit(d)) return false;
     facing_=d;
@@ -51,11 +51,26 @@ bool Player::step(const MapGrid& map,const TileProperties& properties,Direction 
         case Direction::Right:++cell_.x;break;
         case Direction::Up:--cell_.y;break;
     }
-    elapsed_=0;
+    elapsed_=0;duration_=std::clamp(motionMs,80,2000)/1000.f;jumping_=false;
     return true;
 }
+bool Player::jump(const MapGrid& map,const TileProperties& properties,Direction d,int motionMs){
+    if(moving() || !directionBit(d))return false;
+    Cell next=cell_;
+    switch(d){case Direction::Down:next.y+=2;break;case Direction::Up:next.y-=2;break;
+        case Direction::Left:next.x-=2;break;case Direction::Right:next.x+=2;break;default:return false;}
+    if(next.x<0 || next.y<0 || next.x>=map.width() || next.y>=map.height())return false;
+    bool passable=false;
+    for(auto dir:{Direction::Down,Direction::Left,Direction::Right,Direction::Up})if(tilePassable(map,properties,next.x,next.y,dir))passable=true;
+    if(!passable)return false;
+    previous_=cell_;cell_=next;facing_=d;elapsed_=0;duration_=std::clamp(motionMs,80,2000)/1000.f;jumping_=true;return true;
+}
+float Player::jumpHeight() const noexcept{
+    if(!jumping_ || !moving())return 0;
+    const float t=elapsed_/duration_;return 4.f*t*(1.f-t)*24.f;
+}
 void Player::update(float seconds) noexcept {
-    if(std::isfinite(seconds) && seconds>0) elapsed_=std::min(stepTime,elapsed_+seconds);
+    if(std::isfinite(seconds) && seconds>0) elapsed_=std::min(duration_,elapsed_+seconds);
 }
 Camera followCamera(float x,float y,int width,int height,int tile,int vw,int vh) noexcept {
     return {std::clamp((x+0.5f)*tile-vw/2.0f,0.0f,std::max(0.0f,static_cast<float>(width*tile-vw))),

@@ -41,11 +41,11 @@ void NpcRoutes::tick(std::vector<MapEvent>& events,MapId map,const MapGrid& grid
         if(!autonomous && !progress_.count(e.id))continue;
         auto& p=progress_[e.id];
         if(p.page!=page)p=Progress{page};
-        p.motionMs=std::min(motionDuration,p.motionMs+delta);
+        p.motionMs=std::min(p.duration,p.motionMs+delta);
         if(paused || !autonomous)continue;
         if(page->movement==NpcMovement::Custom && p.index>=page->route.size())continue;
         p.elapsed+=delta;
-        if(p.elapsed<page->routeInterval || p.motionMs<motionDuration)continue;
+        if(p.elapsed<page->routeInterval || p.motionMs<p.duration)continue;
         p.elapsed=0;
         auto available=[&](Direction dir){
             const auto next=adjacentCell(e.cell,dir);
@@ -54,7 +54,7 @@ void NpcRoutes::tick(std::vector<MapEvent>& events,MapId map,const MapGrid& grid
                 if(other.id==e.id || other.map!=map)continue;
                 if(same(other.cell,next))return false;
                 const auto it=progress_.find(other.id);
-                if(it!=progress_.end() && it->second.motionMs<motionDuration && same(it->second.from,next))return false;
+                if(it!=progress_.end() && it->second.motionMs<it->second.duration && same(it->second.from,next))return false;
             }
             return true;
         };
@@ -77,7 +77,7 @@ void NpcRoutes::tick(std::vector<MapEvent>& events,MapId map,const MapGrid& grid
         if(!dir)continue;
         p.direction=*dir;
         const bool moved=available(*dir);
-        if(moved){p.from=e.cell;e.cell=adjacentCell(e.cell,*dir);p.motionMs=0;}
+        if(moved){p.from=e.cell;e.cell=adjacentCell(e.cell,*dir);p.motionMs=0;p.duration=motionDuration;p.jumping=false;}
         if(page->movement==NpcMovement::Custom && (moved || page->skipBlocked)){
             ++p.index;
             if(p.index==page->route.size() && page->repeatRoute)p.index=0;
@@ -85,24 +85,30 @@ void NpcRoutes::tick(std::vector<MapEvent>& events,MapId map,const MapGrid& grid
     }
 }
 bool NpcRoutes::moving(EventId id) const noexcept{
-    const auto it=progress_.find(id);return it!=progress_.end() && it->second.motionMs<motionDuration;
+    const auto it=progress_.find(id);return it!=progress_.end() && it->second.motionMs<it->second.duration;
 }
 bool NpcRoutes::force(std::vector<MapEvent>& events,MapId map,const MapGrid& grid,const TileProperties& properties,
-                      const GameState& state,std::optional<Cell> player,EventId id,Direction direction,bool turnOnly){
+                      const GameState& state,std::optional<Cell> player,EventId id,Direction direction,bool turnOnly,int motionMs,bool jump){
     auto it=std::find_if(events.begin(),events.end(),[&](const auto& e){return e.id==id && e.map==map;});
     if(it==events.end() || !eventVisible(*it,state) || moving(id))return false;
     auto& p=progress_[id];const auto* page=activePage(*it,state);if(p.page!=page)p=Progress{page};
     p.direction=direction;
     if(turnOnly)return true;
-    const auto next=adjacentCell(it->cell,direction);
-    if((player && same(*player,next)) || !canStep(grid,properties,it->cell.x,it->cell.y,direction))return false;
+    auto next=adjacentCell(it->cell,direction);
+    if(jump)next=adjacentCell(next,direction);
+    if(player && same(*player,next))return false;
+    if(jump){
+        if(next.x<0 || next.y<0 || next.x>=grid.width() || next.y>=grid.height())return false;
+        bool passable=false;for(auto d:{Direction::Down,Direction::Left,Direction::Right,Direction::Up})if(tilePassable(grid,properties,next.x,next.y,d))passable=true;
+        if(!passable)return false;
+    }else if(!canStep(grid,properties,it->cell.x,it->cell.y,direction))return false;
     for(const auto& other:events){
         if(other.id==id || other.map!=map)continue;
         if(same(other.cell,next))return false;
         const auto progress=progress_.find(other.id);
-        if(progress!=progress_.end() && progress->second.motionMs<motionDuration && same(progress->second.from,next))return false;
+        if(progress!=progress_.end() && progress->second.motionMs<progress->second.duration && same(progress->second.from,next))return false;
     }
-    p.from=it->cell;it->cell=next;p.motionMs=0;return true;
+    p.from=it->cell;it->cell=next;p.motionMs=0;p.duration=std::clamp(motionMs,80,2000);p.jumping=jump;return true;
 }
 RouteResult advanceForcedRoute(ForcedRoute& route,Player& player,NpcRoutes& npcs,
     std::vector<MapEvent>& events,MapId map,const MapGrid& grid,const TileProperties& properties,
@@ -116,13 +122,15 @@ RouteResult advanceForcedRoute(ForcedRoute& route,Player& player,NpcRoutes& npcs
     route.remaining=route.interval;
     if(step=='W')return RouteResult::Running;
     const bool turnOnly=step=='d'||step=='l'||step=='r'||step=='u';
-    const auto direction=routeDirection(turnOnly?static_cast<char>(step-'a'+'A'):step);
+    const bool jump=step>='1' && step<='4';
+    const auto direction=routeDirection(jump?"DLRU"[step-'1']:turnOnly?static_cast<char>(step-'a'+'A'):step);
     bool ok=false;
-    if(route.event)ok=npcs.force(events,map,grid,properties,state,player.cell(),route.event,direction,turnOnly);
+    if(route.event)ok=npcs.force(events,map,grid,properties,state,player.cell(),route.event,direction,turnOnly,route.motionMs,jump);
     else{
         player.face(direction);
-        const auto next=adjacentCell(player.cell(),direction);
-        ok=turnOnly || (!eventBlocks(events,map,next,state) && !npcs.occupiesPrevious(events,map,next,state) && player.step(grid,properties,direction));
+        auto next=adjacentCell(player.cell(),direction);if(jump)next=adjacentCell(next,direction);
+        ok=turnOnly || (!eventBlocks(events,map,next,state) && !npcs.occupiesPrevious(events,map,next,state) &&
+            (jump?player.jump(grid,properties,direction,route.motionMs):player.step(grid,properties,direction,route.motionMs)));
     }
     return ok || route.skipBlocked?RouteResult::Running:RouteResult::Blocked;
 }
@@ -131,23 +139,27 @@ Direction NpcRoutes::facing(EventId event) const noexcept{
 }
 float NpcRoutes::visualX(const MapEvent& e) const noexcept{
     const auto it=progress_.find(e.id);
-    if(it==progress_.end() || it->second.motionMs>=motionDuration)return static_cast<float>(e.cell.x);
-    return it->second.from.x+(e.cell.x-it->second.from.x)*it->second.motionMs/static_cast<float>(motionDuration);
+    if(it==progress_.end() || it->second.motionMs>=it->second.duration)return static_cast<float>(e.cell.x);
+    return it->second.from.x+(e.cell.x-it->second.from.x)*it->second.motionMs/static_cast<float>(it->second.duration);
 }
 float NpcRoutes::visualY(const MapEvent& e) const noexcept{
     const auto it=progress_.find(e.id);
-    if(it==progress_.end() || it->second.motionMs>=motionDuration)return static_cast<float>(e.cell.y);
-    return it->second.from.y+(e.cell.y-it->second.from.y)*it->second.motionMs/static_cast<float>(motionDuration);
+    if(it==progress_.end() || it->second.motionMs>=it->second.duration)return static_cast<float>(e.cell.y);
+    return it->second.from.y+(e.cell.y-it->second.from.y)*it->second.motionMs/static_cast<float>(it->second.duration);
 }
 int NpcRoutes::animationColumn(EventId event) const noexcept{
     const auto it=progress_.find(event);
-    return it==progress_.end() || it->second.motionMs>=motionDuration?1:(it->second.motionMs<80?0:2);
+    return it==progress_.end() || it->second.motionMs>=it->second.duration?1:(it->second.motionMs<it->second.duration/2?0:2);
+}
+float NpcRoutes::jumpHeight(EventId id) const noexcept{
+    const auto it=progress_.find(id);if(it==progress_.end() || !it->second.jumping || !moving(id))return 0;
+    const float t=static_cast<float>(it->second.motionMs)/it->second.duration;return 4.f*t*(1.f-t)*24.f;
 }
 bool NpcRoutes::occupiesPrevious(const std::vector<MapEvent>& events,MapId map,Cell cell,const GameState& state) const noexcept{
     for(const auto& e:events){
         if(e.map!=map || !eventSolid(e,state))continue;
         const auto it=progress_.find(e.id);
-        if(it!=progress_.end() && it->second.motionMs<motionDuration && same(it->second.from,cell))return true;
+        if(it!=progress_.end() && it->second.motionMs<it->second.duration && same(it->second.from,cell))return true;
     }
     return false;
 }

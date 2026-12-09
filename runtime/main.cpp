@@ -151,7 +151,7 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
             }
         }
         if(pass==0)for(const auto& e:events)if(e.map==mapId && il::eventVisible(e,sequence.state)){
-            const float x=routes.visualX(e)*48-camera.x,y=routes.visualY(e)*48-camera.y;
+            const float x=routes.visualX(e)*48-camera.x,y=routes.visualY(e)*48-camera.y-routes.jumpHeight(e.id);
             const auto dir=routes.facing(e.id);
             const auto* page=il::activePage(e,sequence.state);
             const auto texture=npcTextures.find(page);
@@ -165,7 +165,7 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
             }
         }
         if(pass==0 && player){
-            const float x=player->visualX()*48-camera.x,y=player->visualY()*48-camera.y;
+            const float x=player->visualX()*48-camera.x,y=player->visualY()*48-camera.y-player->jumpHeight();
             if(character) {
                 const auto frame=il::characterFrame(characterSize,player->facing(),player->animationColumn());
                 texturePart(r,character,{frame.x,frame.y,frame.width,frame.height},

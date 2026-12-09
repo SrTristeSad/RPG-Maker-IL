@@ -4,6 +4,7 @@
 #include <QFormLayout>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QListWidget>
 #include <QPushButton>
 #include <QLineEdit>
@@ -89,6 +90,60 @@ bool editShopGoods(QWidget* parent,std::vector<il::ShopGood>& goods){
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;goods=std::move(staged);return true;
 }
+bool editRouteSteps(QWidget* parent,std::string& route,bool advanced){
+    QDialog dialog(parent);dialog.setWindowTitle("Movement Route");dialog.resize(650,430);
+    auto* layout=new QVBoxLayout(&dialog);auto* content=new QHBoxLayout;layout->addLayout(content,1);
+    auto* list=new QListWidget;content->addWidget(list,1);auto* tools=new QVBoxLayout;content->addLayout(tools,1);
+    const std::string codes="DLRUdlruW1234";
+    const QStringList names={"Move Down","Move Left","Move Right","Move Up","Turn Down","Turn Left","Turn Right","Turn Up","Wait","Jump Down (2 tiles)","Jump Left (2 tiles)","Jump Right (2 tiles)","Jump Up (2 tiles)"};
+    auto staged=route;
+    auto rebuild=[&](int selection){
+        list->clear();for(char code:staged){
+            const auto index=codes.find(code);
+            list->addItem(index==std::string::npos?QStringLiteral("Unknown"):names.at(static_cast<int>(index)));
+        }
+        if(list->count())list->setCurrentRow(std::clamp(selection,0,list->count()-1));
+    };
+    auto add=[&](char code){
+        if(staged.size()>=128)return;const int index=list->currentRow()+1;staged.insert(staged.begin()+index,code);rebuild(index);
+    };
+    auto* commands=new QGridLayout;tools->addLayout(commands);
+    for(int i=0;i<(advanced?13:4);++i){
+        auto* button=new QPushButton(names.at(i));commands->addWidget(button,i/2,i%2);
+        QObject::connect(button,&QPushButton::clicked,&dialog,[&,i]{add(codes[i]);});
+    }
+    tools->addStretch();auto* up=new QPushButton("Move earlier");auto* down=new QPushButton("Move later");auto* remove=new QPushButton("Delete");auto* clear=new QPushButton("Clear");
+    for(auto* b:{up,down,remove,clear})tools->addWidget(b);
+    auto reorder=[&](int delta){const int i=list->currentRow(),j=i+delta;if(i>=0&&j>=0&&j<list->count()){std::swap(staged[i],staged[j]);rebuild(j);}};
+    QObject::connect(up,&QPushButton::clicked,&dialog,[&]{reorder(-1);});QObject::connect(down,&QPushButton::clicked,&dialog,[&]{reorder(1);});
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(i>=0){staged.erase(staged.begin()+i);rebuild(i);}});
+    QObject::connect(clear,&QPushButton::clicked,&dialog,[&]{staged.clear();rebuild(0);});
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{if(advanced && staged.empty()){QMessageBox::warning(&dialog,"Movement Route","Add at least one command.");return;}dialog.accept();});
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;route=std::move(staged);return true;
+}
+bool editForcedRoute(QWidget* parent,il::EventCommand& c){
+    QDialog dialog(parent);dialog.setWindowTitle("Set Movement Route");
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+    auto* target=new QComboBox;target->addItems({"Player","This Event","Event ID"});
+    target->setCurrentIndex((c.extra&2)?1:c.index?2:0);
+    auto* id=new QSpinBox;id->setRange(1,il::maxGameValues);id->setValue(std::max(1,c.index));id->setEnabled(target->currentIndex()==2);
+    QObject::connect(target,&QComboBox::currentIndexChanged,&dialog,[&](int i){id->setEnabled(i==2);});
+    auto* interval=new QSpinBox;interval->setRange(160,60000);interval->setValue(std::max(160,c.value));
+    auto* speed=new QSpinBox;speed->setRange(80,2000);speed->setValue(c.routeMotionMs);speed->setSuffix(" ms");
+    auto* skip=new QCheckBox("Skip blocked movements");skip->setChecked((c.extra&1)!=0);
+    auto steps=c.text;auto* edit=new QPushButton("Edit movement commands...");
+    auto* count=new QLabel;auto refresh=[&]{count->setText(QStringLiteral("%1 commands").arg(static_cast<int>(steps.size())));};refresh();
+    QObject::connect(edit,&QPushButton::clicked,&dialog,[&]{if(editRouteSteps(&dialog,steps,true))refresh();});
+    form->addRow("Target",target);form->addRow("Event ID",id);form->addRow("Step interval (ms)",interval);form->addRow("Motion duration",speed);form->addRow(skip);form->addRow(edit,count);
+    layout->addWidget(new QLabel("The event waits until the route finishes. Jump commands land two tiles away."));
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{if(steps.empty()){QMessageBox::warning(&dialog,"Movement Route","Add at least one command.");return;}dialog.accept();});
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return false;
+    c.kind=il::CommandKind::SetMoveRoute;c.text=std::move(steps);c.index=target->currentIndex()==2?id->value():0;c.value=interval->value();c.routeMotionMs=speed->value();c.extra=(skip->isChecked()?1:0)|(target->currentIndex()==1?2:0);return true;
+}
 bool editPictureOptions(QWidget* parent,il::PictureOp op,int& slot,il::PictureCommand& p){
     QDialog dialog(parent);dialog.setWindowTitle("Picture Parameters");auto* layout=new QVBoxLayout(&dialog);
     auto* form=new QFormLayout;layout->addLayout(form);
@@ -152,7 +207,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
             extra->setToolTip("1 waits for effect to finish; 0 continues immediately");
         }
         if(k>=38 && k<=42){index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
-        if(k==43){text->setEnabled(true);text->setPlaceholderText("D L R U = step, d l r u = turn, W = wait. No spaces.");index->setRange(0,il::maxGameValues);value->setRange(160,60000);extra->setEnabled(true);extra->setRange(0,3);index->setToolTip("0 Player; otherwise event ID on this map");value->setToolTip("Interval per step (ms)");extra->setToolTip("0 normal, 1 skip blocked, 2 this event, 3 this event + skip blocked");}
+        if(k==43){text->setEnabled(false);index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);
@@ -168,6 +223,11 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
+    if(kind->currentIndex()==43){
+        il::EventCommand next;if(c.kind==il::CommandKind::SetMoveRoute)next=c;
+        else{next.kind=il::CommandKind::SetMoveRoute;next.index=0;next.value=160;}
+        if(!editForcedRoute(parent,next))return false;c=std::move(next);return true;
+    }
     if(kind->currentIndex()>=38 && kind->currentIndex()<=42){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());
         next.index=c.kind>=il::CommandKind::ShowPicture?c.index:1;
@@ -222,12 +282,16 @@ bool editPage(QWidget* parent,il::EventPage& page,const std::vector<il::MapInfo>
     });
     QObject::connect(clear,&QPushButton::clicked,&dialog,[&]{staged.spritePng.clear();updateSprite();});
     updateSprite();
-    auto* route=new QLineEdit(str(page.route));route->setMaxLength(128);
-    route->setPlaceholderText("Example: RRDDLLUU (D/L/R/U)");
+    auto* route=new QLineEdit(str(page.route));route->setReadOnly(true);route->setMaxLength(128);
+    auto* routeButton=new QPushButton("Edit Route...");auto* routeWidget=new QWidget;auto* routeLayout=new QHBoxLayout(routeWidget);routeLayout->setContentsMargins(0,0,0,0);
+    routeLayout->addWidget(route,1);routeLayout->addWidget(routeButton);
+    QObject::connect(routeButton,&QPushButton::clicked,&dialog,[&]{
+        auto steps=route->text().toUtf8().toStdString();if(editRouteSteps(&dialog,steps,false))route->setText(str(steps));
+    });
     auto* interval=new QSpinBox;interval->setRange(160,60000);interval->setValue(page.routeInterval);
     auto* repeat=new QCheckBox("Repeat");repeat->setChecked(page.repeatRoute);
     auto* skip=new QCheckBox("Skip blocked step");skip->setChecked(page.skipBlocked);
-    form->addRow("Movement route",route);form->addRow("Interval (ms)",interval);
+    form->addRow("Movement route",routeWidget);form->addRow("Interval (ms)",interval);
     form->addRow("Route repeat",repeat);form->addRow("Obstacles",skip);
     auto* list=new QListWidget;layout->addWidget(list,1);
     auto* row=new QHBoxLayout;layout->addLayout(row);

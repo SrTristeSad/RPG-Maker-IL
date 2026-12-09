@@ -132,7 +132,7 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::SetMoveRoute:
                         if(command.index<0 || command.index>maxGameValues || command.value<160 || command.value>60000 ||
                            command.extra<0 || command.extra>3 || command.text.empty() || command.text.size()>128 ||
-                           command.text.find_first_not_of("DLRUdlruW")!=std::string::npos)
+                           command.text.find_first_not_of("DLRUdlruW1234")!=std::string::npos || command.routeMotionMs<80 || command.routeMotionMs>2000)
                             throw std::invalid_argument("Invalid forced move route");
                         if(!(command.extra&2) && command.index>0 &&
                            std::none_of(events.begin(),events.end(),[&](const auto& target){
@@ -289,7 +289,7 @@ void EventSequence::advance(){
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
             case CommandKind::SetMoveRoute:
-                moveRoute=ForcedRoute{(c.extra&2)?event_:static_cast<EventId>(c.index),c.text,c.value,(c.extra&1)!=0};break;
+                moveRoute=ForcedRoute{(c.extra&2)?event_:static_cast<EventId>(c.index),c.text,c.value,(c.extra&1)!=0,0,0,c.routeMotionMs};break;
             case CommandKind::ShowPicture:case CommandKind::MovePicture:case CommandKind::RotatePicture:case CommandKind::TintPicture:case CommandKind::ErasePicture:
                 if(pictureHandler)pictureHandler(c);
                 if(c.picture.wait && (c.kind==CommandKind::MovePicture || c.kind==CommandKind::TintPicture))waitMs=c.picture.duration;
