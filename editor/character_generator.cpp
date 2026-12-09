@@ -2,6 +2,16 @@
 #include "player.hpp"
 #include "database.hpp"
 #include <QCheckBox>
+#include <QFile>
+#include <QFileInfo>
+#include <QListWidget>
+#include <QLineEdit>
+#include <QInputDialog>
+#include <QSpinBox>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QImageReader>
 #include <QBuffer>
 #include <QByteArray>
 #include <QColorDialog>
@@ -27,6 +37,104 @@
 namespace il::character {
 namespace {
 constexpr auto recipeKey="IL.CharacterDesign";
+constexpr auto partsKey="IL.CharacterParts";
+QSize partSize(int view){
+    switch(view){
+        case 0:return {96,192};
+        case 1:return {576,384};
+        case 2:return {144,144};
+    }
+    return {};
+}
+QImage decodePart(const QByteArray& bytes,int view){
+    if(bytes.isEmpty())return {};
+    if(bytes.size()>maxCustomPartBytes)throw std::invalid_argument("Custom part PNG too large");
+    const auto header=il::pngImageSize(std::string_view(bytes.constData(),static_cast<std::size_t>(bytes.size())));
+    const QSize size(header.width,header.height);
+    if(size!=partSize(view)&&!(view==2&&size==QSize(720,144)))
+        throw std::invalid_argument("Incorrect part dimensions");
+    QImage result=QImage::fromData(bytes,"PNG");
+    if(result.isNull()||result.size()!=size||!result.hasAlphaChannel())
+        throw std::invalid_argument("Custom parts must be valid transparent PNGs");
+    return result;
+}
+void validateParts(const std::vector<CustomPart>& parts){
+    if(parts.size()>maxCustomParts)throw std::invalid_argument("Too many custom parts");
+    qsizetype total=0;
+    for(const auto& part:parts){
+        if(part.name.trimmed().isEmpty()||part.name.size()>80||part.opacity<0||part.opacity>100)
+            throw std::invalid_argument("Invalid custom part settings");
+        bool nonempty=false;
+        for(int view=0;view<3;++view){
+            const auto& bytes=part.png[view];if(bytes.isEmpty())continue;
+            nonempty=true;
+            if(bytes.size()>maxCustomPartBytes-total)throw std::invalid_argument("Combined custom parts exceed 384 KiB");
+            total+=bytes.size();decodePart(bytes,view);
+        }
+        if(!nonempty)throw std::invalid_argument("A custom part must have at least one PNG");
+    }
+}
+QString serializeParts(const std::vector<CustomPart>& parts){
+    QJsonArray result;
+    for(const auto& part:parts){
+        QJsonArray images;
+        for(const auto& bytes:part.png)images.append(QString::fromLatin1(bytes.toBase64()));
+        result.append(QJsonObject{{"name",part.name},{"behind",part.behind},{"visible",part.visible},{"opacity",part.opacity},{"png",images}});
+    }
+    return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
+}
+std::vector<CustomPart> parseParts(const QString& text){
+    if(text.isEmpty())return {};
+    if(text.size()>maxCustomPartBytes*2+8192)throw std::invalid_argument("Custom part metadata too large");
+    QJsonParseError error;
+    const auto doc=QJsonDocument::fromJson(text.toUtf8(),&error);
+    if(error.error!=QJsonParseError::NoError||!doc.isArray()||doc.array().size()>maxCustomParts)
+        throw std::invalid_argument("Invalid custom part metadata");
+    std::vector<CustomPart> parts;
+    for(const auto& entry:doc.array()){
+        if(!entry.isObject())throw std::invalid_argument("Invalid custom part");
+        const auto obj=entry.toObject();
+        const auto images=obj.value("png").toArray();
+        if(!obj.value("name").isString()||!obj.value("behind").isBool()||!obj.value("visible").isBool()||
+            !obj.value("opacity").isDouble()||images.size()!=3)throw std::invalid_argument("Invalid custom part fields");
+        CustomPart p;p.name=obj.value("name").toString();p.behind=obj.value("behind").toBool();
+        p.visible=obj.value("visible").toBool();p.opacity=obj.value("opacity").toInt(-1);
+        for(int i=0;i<3;++i){
+            if(!images[i].isString())throw std::invalid_argument("Invalid part image");
+            const auto encoded=images[i].toString().toLatin1();
+            if(encoded.size()>maxCustomPartBytes*2)throw std::invalid_argument("Custom part image too large");
+            if(!encoded.isEmpty()){
+                const auto decoded=QByteArray::fromBase64Encoding(encoded,QByteArray::AbortOnBase64DecodingErrors);
+                if(!decoded)throw std::invalid_argument("Invalid base64 part image");
+                p.png[i]=decoded.decoded;
+            }
+        }
+        parts.push_back(std::move(p));
+    }
+    validateParts(parts);return parts;
+}
+// Draw all background parts, then the built-in sprite, then foreground parts.
+// Ordering within each group is stable and the source images are never modified.
+QImage compositeParts(QImage base,const Design& d,int view,int expression=0){
+    if(d.parts.empty())return base;
+    QImage result(base.size(),QImage::Format_ARGB32);result.fill(Qt::transparent);
+    QPainter painter(&result);
+    auto draw=[&](bool behind){
+        for(const auto& part:d.parts){
+            if(!part.visible||part.behind!=behind||part.opacity==0||part.png[view].isEmpty())continue;
+            auto image=decodePart(part.png[view],view);
+            if(view==2&&image.width()==720)image=image.copy(expression*144,0,144,144);
+            painter.setOpacity(part.opacity/100.0);painter.drawImage(0,0,image);
+        }
+    };
+    draw(true);painter.setOpacity(1);painter.drawImage(0,0,base);draw(false);painter.end();return result;
+}
+QString recipe(const Design& d);
+void stampDesign(QImage& image,const Design& d){
+    image.setText(recipeKey,recipe(d));
+    if(!d.parts.empty())image.setText(partsKey,serializeParts(d.parts));
+}
+
 bool valid(const Design& d){
     return d.body>=0&&d.body<3&&d.hair>=0&&d.hair<5&&d.outfit>=0&&d.outfit<4&&d.accessory>=0&&d.accessory<4&&
         d.face>=0&&d.face<3&&d.eyeStyle>=0&&d.eyeStyle<3&&d.mouth>=0&&d.mouth<3&&
@@ -142,6 +250,7 @@ QPixmap enlarged(const QImage& image,QSize size){
 }
 QImage renderSheet(const Design& d){
     if(!valid(d))throw std::invalid_argument("Invalid character design");
+    validateParts(d.parts);
     QImage image(frameWidth*3,frameHeight*4,QImage::Format_ARGB32);
     image.fill(Qt::transparent);
     QPainter p(&image);p.setRenderHint(QPainter::Antialiasing,false);
@@ -149,10 +258,11 @@ QImage renderSheet(const Design& d){
         p.save();p.translate(col*frameWidth,row*frameHeight);p.setClipRect(0,0,frameWidth,frameHeight);
         frame(p,d,row,col);p.restore();
     }
-    p.end();image.setText(recipeKey,recipe(d));return image;
+    p.end();image=compositeParts(std::move(image),d,0);stampDesign(image,d);return image;
 }
 QImage renderBattleSheet(const Design& d){
     if(!valid(d))throw std::invalid_argument("Invalid battle design");
+    validateParts(d.parts);
     QImage image(battleFrameSize*9,battleFrameSize*6,QImage::Format_ARGB32);image.fill(Qt::transparent);
     QPainter p(&image);p.setRenderHint(QPainter::Antialiasing,false);
     // MZ-compatible sheet layout: six motions per column group; three frames per motion.
@@ -191,7 +301,7 @@ QImage renderBattleSheet(const Design& d){
         frame(p,d,motion==12?2:1,walk,hx,hy,posed);
         p.restore();
     }
-    p.end();image.setText(recipeKey,recipe(d));return image;
+    p.end();image=compositeParts(std::move(image),d,1);stampDesign(image,d);return image;
 }
 std::string encodeBattleSheet(const Design& d){
     const auto image=renderBattleSheet(d);QByteArray bytes;QBuffer buffer(&bytes);
@@ -201,6 +311,7 @@ std::string encodeBattleSheet(const Design& d){
 }
 QImage renderPortrait(const Design& d,Expression expression){
     if(!valid(d)||static_cast<int>(expression)<0||static_cast<int>(expression)>4)throw std::invalid_argument("Invalid portrait design");
+    validateParts(d.parts);
     // Original pixel-art portrait: native 72x72, doubled without interpolation.
     QImage image(72,72,QImage::Format_ARGB32);image.fill(Qt::transparent);
     QPainter p(&image);p.setRenderHint(QPainter::Antialiasing,false);
@@ -253,7 +364,7 @@ QImage renderPortrait(const Design& d,Expression expression){
     if(d.accessory==1){outlined(p,left-1,3,2*half+2,13,cs);rect(left-5,14,2*half+10,4,outline);rect(left+1,7,2*half-2,3,cloth);}
     if(d.accessory==2){p.setPen(QPen(outline,2));p.setBrush(Qt::NoBrush);p.drawRect(ex1-2,29,12,12);p.drawRect(ex2-2,29,12,12);rect(ex1+10,33,ex2-ex1-12,2,outline);}
     if(d.accessory==3){rect(24,55,24,7,QColor("#a84248"));rect(43,60,5,12,QColor("#c9575a"));}
-    p.end();return image.scaled(144,144,Qt::IgnoreAspectRatio,Qt::FastTransformation);
+    p.end();return compositeParts(image.scaled(144,144,Qt::IgnoreAspectRatio,Qt::FastTransformation),d,2,static_cast<int>(expression));
 }
 std::string encodePortrait(const Design& d,Expression expression){
     const auto image=renderPortrait(d,expression);QByteArray bytes;QBuffer buffer(&bytes);
@@ -279,7 +390,126 @@ std::optional<Design> readDesign(const std::string& png){
     d.skin=QColor(parts[5]);d.hairColor=QColor(parts[6]);d.eyes=QColor(parts[7]);d.clothes=QColor(parts[8]);
     if(!old){int* facial[]={&d.face,&d.eyeStyle,&d.mouth};
         for(int i=0;i<3;++i){bool ok=false;*facial[i]=parts[i+9].toInt(&ok);if(!ok)return {};}}
+    try{d.parts=parseParts(image.text(partsKey));}catch(const std::exception&){return {};}
     return valid(d)?std::optional<Design>{d}:std::nullopt;
+}
+namespace {
+bool editParts(QWidget* parent,Design& design){
+    auto staged=design.parts;
+    QDialog dialog(parent);dialog.setWindowTitle("Custom Character Parts");dialog.resize(720,480);
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* note=new QLabel("Import aligned transparent PNGs. Walk 96 x 192; battle 576 x 384; portrait 144 x 144 or 720 x 144 (five expressions). No automatic resampling.");
+    note->setWordWrap(true);layout->addWidget(note);
+    auto* content=new QHBoxLayout;layout->addLayout(content,1);
+    auto* list=new QListWidget;content->addWidget(list,1);
+    auto* right=new QVBoxLayout;content->addLayout(right,1);
+    auto* form=new QFormLayout;right->addLayout(form);
+    auto* name=new QLineEdit;name->setMaxLength(80);form->addRow("Name",name);
+    auto* behind=new QCheckBox("Behind built-in character");form->addRow(behind);
+    auto* visible=new QCheckBox("Visible");form->addRow(visible);
+    auto* opacity=new QSpinBox;opacity->setRange(0,100);opacity->setSuffix("%");form->addRow("Opacity",opacity);
+    std::array<QPushButton*,3> imports{},clears{};
+    const char* labels[]={"Walk PNG","Battle PNG","Portrait PNG"};
+    for(int i=0;i<3;++i){
+        auto* row=new QHBoxLayout;imports[i]=new QPushButton("Import...");clears[i]=new QPushButton("Clear");
+        row->addWidget(imports[i],1);row->addWidget(clears[i]);form->addRow(labels[i],row);
+    }
+    auto* preview=new QLabel;preview->setAlignment(Qt::AlignCenter);preview->setMinimumHeight(125);right->addWidget(preview,1);
+    bool syncing=false;
+    auto current=[&]()->CustomPart*{const int i=list->currentRow();return i>=0&&static_cast<std::size_t>(i)<staged.size()?&staged[i]:nullptr;};
+    auto refreshPreview=[&]{
+        preview->clear();const auto* part=current();if(!part)return;
+        for(int i=0;i<3;++i)if(!part->png[i].isEmpty()){
+            const auto image=decodePart(part->png[i],i);
+            preview->setPixmap(enlarged(image,QSize(250,125)));break;
+        }
+    };
+    auto sync=[&]{
+        syncing=true;const auto* p=current();const bool enabled=p!=nullptr;
+        name->setEnabled(enabled);behind->setEnabled(enabled);visible->setEnabled(enabled);opacity->setEnabled(enabled);
+        name->setText(p?p->name:QString());behind->setChecked(p&&p->behind);visible->setChecked(p&&p->visible);opacity->setValue(p?p->opacity:100);
+        for(int i=0;i<3;++i){
+            imports[i]->setEnabled(enabled);clears[i]->setEnabled(p&&!p->png[i].isEmpty());
+            imports[i]->setText(p&&!p->png[i].isEmpty()?"Replace PNG...":"Import PNG...");
+        }
+        syncing=false;refreshPreview();
+    };
+    auto rebuild=[&](int row){
+        syncing=true;list->clear();for(const auto& p:staged)list->addItem(p.name);
+        if(!staged.empty())list->setCurrentRow(std::clamp(row,0,static_cast<int>(staged.size())-1));
+        syncing=false;sync();
+    };
+    QObject::connect(list,&QListWidget::currentRowChanged,&dialog,[&](int){if(!syncing)sync();});
+    QObject::connect(name,&QLineEdit::textChanged,&dialog,[&](const QString& value){if(!syncing)if(auto* p=current()){p->name=value;list->currentItem()->setText(value);}});
+    QObject::connect(behind,&QCheckBox::toggled,&dialog,[&](bool value){if(!syncing)if(auto* p=current())p->behind=value;});
+    QObject::connect(visible,&QCheckBox::toggled,&dialog,[&](bool value){if(!syncing)if(auto* p=current())p->visible=value;});
+    QObject::connect(opacity,qOverload<int>(&QSpinBox::valueChanged),&dialog,[&](int value){if(!syncing)if(auto* p=current())p->opacity=value;});
+    auto load=[&](int view)->QByteArray{
+        const auto path=QFileDialog::getOpenFileName(&dialog,"Import part PNG",{},"PNG (*.png)");
+        if(path.isEmpty())return {};
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly)||file.size()>maxCustomPartBytes)throw std::invalid_argument("Part PNG too large or unreadable");
+        const auto bytes=file.read(maxCustomPartBytes+1);decodePart(bytes,view);return bytes;
+    };
+    for(int i=0;i<3;++i){
+        QObject::connect(imports[i],&QPushButton::clicked,&dialog,[&,i]{
+            if(!current())return;
+            try{
+                const auto bytes=load(i);if(bytes.isEmpty())return;
+                auto next=staged;next[list->currentRow()].png[i]=bytes;validateParts(next);
+                staged=std::move(next);sync();
+            }catch(const std::exception& e){QMessageBox::warning(&dialog,"Custom Parts",QString::fromUtf8(e.what()));}
+        });
+        QObject::connect(clears[i],&QPushButton::clicked,&dialog,[&,i]{
+            auto* p=current();if(!p)return;
+            const auto count=std::count_if(p->png.begin(),p->png.end(),[](const auto& b){return !b.isEmpty();});
+            if(count<=1){QMessageBox::information(&dialog,"Custom Parts","Delete the whole part to remove its last image.");return;}
+            p->png[i].clear();sync();
+        });
+    }
+    auto* actions=new QHBoxLayout;layout->addLayout(actions);
+    auto* add=new QPushButton("Add part...");auto* remove=new QPushButton("Delete");
+    auto* up=new QPushButton("Move up");auto* down=new QPushButton("Move down");
+    for(auto* b:{add,remove,up,down})actions->addWidget(b);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
+        if(staged.size()>=maxCustomParts){QMessageBox::warning(&dialog,"Custom Parts","Maximum eight parts.");return;}
+        const QStringList choices{"Walking sheet","Battle sheet","Portrait"};
+        bool ok=false;const auto choice=QInputDialog::getItem(&dialog,"Add Part","Initial image",choices,0,false,&ok);if(!ok)return;
+        try{
+            const int i=choices.indexOf(choice);const auto bytes=load(i);if(bytes.isEmpty())return;
+            CustomPart p;p.name=QStringLiteral("Part %1").arg(staged.size()+1);p.png[i]=bytes;
+            auto next=staged;next.push_back(std::move(p));validateParts(next);staged=std::move(next);rebuild(static_cast<int>(staged.size()-1));
+        }catch(const std::exception& e){QMessageBox::warning(&dialog,"Custom Parts",QString::fromUtf8(e.what()));}
+    });
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{const int i=list->currentRow();if(current()){staged.erase(staged.begin()+i);rebuild(i);}});
+    auto move=[&](int delta){const int i=list->currentRow(),j=i+delta;if(current()&&j>=0&&j<static_cast<int>(staged.size())){std::swap(staged[i],staged[j]);rebuild(j);}};
+    QObject::connect(up,&QPushButton::clicked,&dialog,[&]{move(-1);});
+    QObject::connect(down,&QPushButton::clicked,&dialog,[&]{move(1);});
+    auto* exportPack=new QPushButton("Export parts pack...");auto* importPack=new QPushButton("Import parts pack...");
+    actions->addWidget(exportPack);actions->addWidget(importPack);
+    QObject::connect(exportPack,&QPushButton::clicked,&dialog,[&]{
+        auto path=QFileDialog::getSaveFileName(&dialog,"Export parts","Character.ilparts","IL Parts (*.ilparts)");if(path.isEmpty())return;
+        if(!path.endsWith(".ilparts",Qt::CaseInsensitive))path+=".ilparts";
+        try{validateParts(staged);const auto data=serializeParts(staged).toUtf8();QSaveFile file(path);
+            if(!file.open(QIODevice::WriteOnly)||file.write(data)!=data.size()||!file.commit())throw std::runtime_error("Cannot write parts pack");
+        }catch(const std::exception& e){QMessageBox::warning(&dialog,"Parts Pack",QString::fromUtf8(e.what()));}
+    });
+    QObject::connect(importPack,&QPushButton::clicked,&dialog,[&]{
+        const auto path=QFileDialog::getOpenFileName(&dialog,"Import parts",{},"IL Parts (*.ilparts)");if(path.isEmpty())return;
+        try{
+            QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>maxCustomPartBytes*2+8192)throw std::invalid_argument("Parts pack too large or unreadable");
+            auto incoming=parseParts(QString::fromUtf8(file.readAll()));
+            auto next=staged;next.insert(next.end(),incoming.begin(),incoming.end());validateParts(next);
+            staged=std::move(next);rebuild(static_cast<int>(staged.size())-1);
+        }catch(const std::exception& e){QMessageBox::warning(&dialog,"Parts Pack",QString::fromUtf8(e.what()));}
+    });
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        try{validateParts(staged);dialog.accept();}catch(const std::exception& e){QMessageBox::warning(&dialog,"Custom Parts",QString::fromUtf8(e.what()));}
+    });
+    rebuild(0);if(dialog.exec()!=QDialog::Accepted)return false;design.parts=std::move(staged);return true;
+}
 }
 bool edit(QWidget* parent,std::string& png,std::string* battlePng){
     const auto previous=readDesign(png);Design d=previous.value_or(Design{});if(!previous)d.hair=2;
@@ -367,6 +597,10 @@ bool edit(QWidget* parent,std::string& png,std::string* battlePng){
         d.clothes=QColor::fromHsv(rng->bounded(360),145,185);
         sync();
     });
+    auto* parts=new QPushButton(QStringLiteral("Custom Parts (%1)...").arg(d.parts.size()));form->addRow(parts);
+    QObject::connect(parts,&QPushButton::clicked,&dialog,[&]{
+        if(editParts(&dialog,d)){parts->setText(QStringLiteral("Custom Parts (%1)...").arg(d.parts.size()));refresh();}
+    });
     auto* exportButton=new QPushButton("Export Walk PNG...");form->addRow(exportButton);
     auto* exportFace=new QPushButton("Export Portrait PNG...");form->addRow(exportFace);
     auto* exportBattle=new QPushButton("Export Battle PNG...");form->addRow(exportBattle);
@@ -427,6 +661,33 @@ bool smokeTest(){
         if(!visible||qAlpha(frame.pixel(0,0))!=0)return false;
     }
     if(getBattleFrame(7,0)==getBattleFrame(7,1)||getBattleFrame(1,1)==getBattleFrame(17,1)||getBattleFrame(3,1)==getBattleFrame(13,1))return false;
+    auto makePart=[](int w,int h,QColor color,int x=0){
+        QImage image(w,h,QImage::Format_ARGB32);image.fill(Qt::transparent);image.setPixelColor(x,0,color);
+        QByteArray bytes;QBuffer buffer(&bytes);buffer.open(QIODevice::WriteOnly);
+        if(!image.save(&buffer,"PNG"))throw std::runtime_error("Test part encode failed");return bytes;
+    };
+    auto layered=d;CustomPart part;part.name="Test overlay";
+    part.png[0]=makePart(96,192,Qt::red);part.png[1]=makePart(576,384,Qt::green);
+    part.png[2]=makePart(720,144,Qt::blue,144);layered.parts.push_back(part);
+    if(renderSheet(layered).pixelColor(0,0)!=QColor(Qt::red)||
+       renderBattleSheet(layered).pixelColor(0,0)!=QColor(Qt::green)||
+       renderPortrait(layered,Expression::Happy).pixelColor(0,0)!=QColor(Qt::blue)||
+       qAlpha(renderPortrait(layered,Expression::Neutral).pixel(0,0))!=0)return false;
+    const auto roundtrip=readDesign(encodeSheet(layered));
+    if(!roundtrip||roundtrip->parts.size()!=1||roundtrip->parts[0].png!=part.png||
+       renderSheet(*roundtrip)!=renderSheet(layered))return false;
+    auto pack=parseParts(serializeParts(layered.parts));
+    if(pack.size()!=1||pack[0].png!=part.png)return false;
+    auto second=part;second.name="Second";second.png[0]=makePart(96,192,Qt::yellow);
+    layered.parts.push_back(second);
+    if(renderSheet(layered).pixelColor(0,0)!=QColor(Qt::yellow))return false;
+    layered.parts[1].visible=false;
+    if(renderSheet(layered).pixelColor(0,0)!=QColor(Qt::red))return false;
+    layered.parts[0].opacity=50;
+    if(qAlpha(renderSheet(layered).pixel(0,0))<125||qAlpha(renderSheet(layered).pixel(0,0))>129)return false;
+    layered.parts[0].png[0]=makePart(10,10,Qt::red);
+    bool rejected=false;try{renderSheet(layered);}catch(const std::invalid_argument&){rejected=true;}
+    if(!rejected)return false;
     auto changed=d;changed.clothes=Qt::green;
     if(renderSheet(changed)==sheet||readDesign("not png"))return false;
     for(int body=0;body<3;++body)for(int hair=0;hair<5;++hair)for(int outfit=0;outfit<4;++outfit)for(int accessory=0;accessory<4;++accessory){
