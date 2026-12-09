@@ -98,6 +98,7 @@ int main() {
     doc.database.system.agilityOrder=true;doc.database.enemies[0].actions={{1,7,il::EnemyCondition::HpAtMost,50}};
     doc.database.skills[0].damage.repeats=3;doc.database.skills[0].damage.removeStateId=1;doc.database.states[0].hpRegen=-10;doc.database.states[0].mpRegen=5;
     auto sv=header;sv.replace(16,8,std::string("\0\0\0\x5a\0\0\0\x3c",8));
+    doc.database.actors[0].characterPng=doc.characterPng;doc.database.system.showFollowers=false;
     doc.database.actors[0].battleSpritePng=sv;doc.database.enemies[0].battleSpritePng=header;doc.database.system.sideView=true;doc.database.system.battlebackPng=header;
     auto encoded = il::encodeProject(doc);
     auto decoded = il::decodeProject(encoded);
@@ -135,6 +136,7 @@ int main() {
     CHECK(decoded.events.size()==1 && decoded.events[0].message=="Hello" && decoded.events[0].transfer && decoded.events[0].transfer->map==1);
     CHECK(decoded.playerStart && decoded.playerStart->map==2 && decoded.playerStart->cell.x==2 && decoded.playerStart->cell.y==3);
     CHECK(decoded.characterPng==doc.characterPng);
+    CHECK(decoded.database.actors[0].characterPng==doc.characterPng && !decoded.database.system.showFollowers);
     CHECK(decoded.initialMapName=="World" && decoded.nextMapId==3 && decoded.maps.size()==1);
     CHECK(decoded.maps[0].id==2 && decoded.maps[0].parent==1 && decoded.maps[0].grid.tile(2,3,3)==71 && decoded.maps[0].grid.region(2,3)==43);
     CHECK(decoded.properties.entries()==doc.properties.entries());

@@ -1,5 +1,6 @@
 #include "database.hpp"
 #include "tileset.hpp"
+#include "player.hpp"
 #include <algorithm>
 #include <set>
 #include <stdexcept>
@@ -56,7 +57,14 @@ void validateDatabase(const Database& db){
         graphics+=png.size();
     };
     graphic(db.system.battlebackPng,false);
-    for(const auto& a:db.actors)graphic(a.battleSpritePng,true);
+    std::size_t characterBytes=0;
+    for(const auto& a:db.actors){
+        graphic(a.battleSpritePng,true);
+        if(!a.characterPng.empty()){
+            if(a.characterPng.size()>maxTilesetBytes-characterBytes)throw std::invalid_argument("Actor map sprite budget exceeded");
+            characterSheetSize(a.characterPng);characterBytes+=a.characterPng.size();
+        }
+    }
     for(const auto& e:db.enemies)graphic(e.battleSpritePng,false);
     validateRecords(db.animations);
     std::size_t bytes=0;

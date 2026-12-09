@@ -11,6 +11,7 @@
 #include "battle.hpp"
 #include "save_game.hpp"
 #include "audio_mixer.hpp"
+#include "followers.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -164,7 +165,7 @@ void drawMapVisuals(SDL_Renderer* r,const il::MapVisuals& visuals,const il::Data
         require(SDL_SetRenderDrawColor(r,28,38,54,255));require(SDL_RenderDebugText(r,p->x-static_cast<float>(std::char_traits<char>::length(label))*4,y+9,label));
     }
 }
-void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes,const std::map<const il::EventPage*,TexturePtr>& npcTextures,const il::ScreenEffects& screen,const il::Pictures& pictures,const std::map<int,TexturePtr>& pictureTextures,const il::MapVisuals& visuals,const il::Database& db,const std::map<il::RecordId,TexturePtr>& mapAnimationTextures) {
+void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::TileProperties& props,const std::optional<il::Player>& player,std::uint32_t tick,SDL_Texture* character,il::SheetSize characterSize,const std::vector<il::MapEvent>& events,il::MapId mapId,const il::EventSequence& sequence,const il::NpcRoutes& routes,const std::map<const il::EventPage*,TexturePtr>& npcTextures,const il::ScreenEffects& screen,const il::Pictures& pictures,const std::map<int,TexturePtr>& pictureTextures,const il::MapVisuals& visuals,const il::Database& db,const std::map<il::RecordId,TexturePtr>& mapAnimationTextures,const il::Followers& followers,const std::map<il::RecordId,TexturePtr>& actorMapTextures) {
     auto camera=player?il::followCamera(player->visualX(),player->visualY(),map.width(),map.height(),tileSize,viewW,viewH):il::Camera{0,0};
     camera=visuals.camera(camera,static_cast<float>(map.width()*tileSize-viewW),static_cast<float>(map.height()*tileSize-viewH));
     camera.x=std::floor(camera.x)-screen.shake();camera.y=std::floor(camera.y);
@@ -196,6 +197,27 @@ void render(SDL_Renderer* r,const Textures& t,const il::MapGrid& map,const il::T
             }else if(il::eventSolid(e,sequence.state)){
                 solid(r,{x+12,y+16,24,28},80,145,180);solid(r,{x+15,y+3,18,18},220,184,145);
                 if(dir!=il::Direction::Up)solid(r,{x+(dir==il::Direction::Left?17:dir==il::Direction::Right?28:22),y+10,3,3},40,40,40);
+            }
+        }
+        if(pass==0 && followers.visible()){
+            // Draw the trailing party back-to-front; the leader is drawn afterward.
+            const auto& members=followers.members();
+            for(auto it=members.rbegin();it!=members.rend();++it){
+                const auto& f=*it;
+                if(player && f.x==player->visualX() && f.y==player->visualY())continue;
+                const float x=f.x*48-camera.x,y=f.y*48-camera.y-f.jump;
+                const auto texture=actorMapTextures.find(f.actor);
+                const auto* actor=il::findActor(db,f.actor);
+                if(texture!=actorMapTextures.end()&&actor){
+                    const auto frame=il::characterFrame(il::characterSheetSize(actor->characterPng),f.facing,f.column);
+                    texturePart(r,texture->second.get(),{frame.x,frame.y,frame.width,frame.height},{x+24-frame.width/2.f,y+48-frame.height,static_cast<float>(frame.width),static_cast<float>(frame.height)});
+                }else{
+                    const float swing=f.column==0?3.f:f.column==2?-3.f:0.f;
+                    solid(r,{x+12,y+40,24,6},0,0,0,110);
+                    solid(r,{x+14,y+28,8,16+swing},55,71,91);solid(r,{x+26,y+28,8,16-swing},55,71,91);
+                    solid(r,{x+10,y+16,28,18},86,static_cast<Uint8>(125+f.actor%4*25),180);
+                    solid(r,{x+14,y+2,20,18},237,195,155);
+                }
             }
         }
         if(pass==0 && player){
@@ -694,6 +716,16 @@ int main(int argc,char** argv){
         }
         FieldMenu field;ShopMenu shop;bool shopOpen=false;
         const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
+        il::Followers followers;followers.setVisible(document.database.system.showFollowers);
+        std::map<il::RecordId,TexturePtr> actorMapTextures;
+        for(const auto& a:document.database.actors)if(!a.characterPng.empty())actorMapTextures.emplace(a.id,loadCharacter(renderer.get(),a.characterPng));
+        const auto partyOrder=[&]{
+            std::vector<il::RecordId> ids;for(const auto& actor:party.actors)ids.push_back(actor.battler.id);return ids;
+        };
+        sequence.followerHandler=[&](const il::EventCommand& c){
+            if(c.kind==il::CommandKind::ChangeFollowers)followers.setVisible(c.value!=0);
+            else if(player)followers.gather(*player,partyOrder());
+        };
         il::ScreenEffects screenEffects;
         il::MapVisuals mapVisuals;std::map<il::RecordId,TexturePtr> mapAnimationTextures;
         il::Pictures pictures;std::map<int,TexturePtr> pictureTextures;
@@ -745,7 +777,7 @@ int main(int argc,char** argv){
             mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
             parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
             battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;shopOpen=false;shop=ShopMenu{};
-            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();
+            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();followers.reset();followers.setVisible(document.database.system.showFollowers);
         };
         auto newGame=[&]{
             battle.reset();battlePopups.clear();battleAnimation.clear();eventBattle=false;randomBattle=false;
@@ -754,8 +786,17 @@ int main(int argc,char** argv){
             sequence.reset();parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
             mapId=originalMap;map=findMap(mapId);player=originalPlayer;
             party=il::createParty(document.database,startingActors);party.changeGold(document.database.system.startingGold);
-            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();
+            fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();followers.reset();followers.setVisible(document.database.system.showFollowers);
             front.show(Screen::Play);
+        };
+        const auto renderMap=[&](std::uint32_t tick){
+            if(player)followers.update(*player,partyOrder());else followers.reset();
+            SDL_Texture* leaderTexture=character.get();auto leaderSize=characterSize;
+            if(!party.actors.empty()){
+                const auto id=party.actors.front().battler.id;const auto it=actorMapTextures.find(id);
+                if(it!=actorMapTextures.end()){leaderTexture=it->second.get();leaderSize=il::characterSheetSize(il::findActor(document.database,id)->characterPng);}
+            }
+            render(renderer.get(),textures,*map,document.properties,player,tick,leaderTexture,leaderSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures,mapVisuals,document.database,mapAnimationTextures,followers,actorMapTextures);
         };
         const auto slotsAvailable=[&]{
             std::array<bool,3> slots{};
@@ -776,8 +817,8 @@ int main(int argc,char** argv){
             pictureTextures.emplace(999,BattleGraphics::load(renderer.get(),document.characterPng));
             mapVisuals.showBalloon(0,1,800);mapVisuals.tick(100);
             il::PictureCommand p;p.asset=999;p.x=100;p.y=100;p.opacity=200;pictures.apply(il::PictureOp::Show,1,p);
-            render(renderer.get(),textures,*map,document.properties,player,0,character.get(),characterSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures,mapVisuals,document.database,mapAnimationTextures);
-            screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();
+            renderMap(0);
+            screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();followers.reset();followers.setVisible(document.database.system.showFollowers);
         }
         bool running=true;
         auto last=SDL_GetTicks();
@@ -1044,7 +1085,7 @@ int main(int argc,char** argv){
                 if(choice<0 && action && !sequence.message.empty())sequence.dismissMessage();
                 else if(action && !busy && !player->moving())
                     if(const auto* e=il::actionEvent(document.events,mapId,player->cell(),player->facing(),sequence.state))sequence.begin(*e);
-                if(auto target=sequence.takeTransfer()){transfer(*target);encounterClock.reset();pendingEncounter.reset();mapVisuals.reset();mapAnimationTextures.clear();}
+                if(auto target=sequence.takeTransfer()){transfer(*target);encounterClock.reset();pendingEncounter.reset();mapVisuals.reset();mapAnimationTextures.clear();followers.reset();if(player)followers.gather(*player,partyOrder());}
                 if(!busy && !action && !sequence.active() && !pendingEncounter && !player->moving()){
                     const auto* keys=SDL_GetKeyboardState(nullptr);
                     std::optional<il::Direction> dir;
@@ -1062,7 +1103,7 @@ int main(int argc,char** argv){
                 }
             }
             last=now;
-            render(renderer.get(),textures,*map,document.properties,player,static_cast<std::uint32_t>(now/250),character.get(),characterSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures,mapVisuals,document.database,mapAnimationTextures);
+            renderMap(static_cast<std::uint32_t>(now/250));
             if(!smoke)SDL_Delay(16);
         }while(running && !smoke);
         return 0;

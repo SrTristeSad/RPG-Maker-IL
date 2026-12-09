@@ -234,7 +234,7 @@ std::string encodeProject(const ProjectDocument& d) {
     };
     Json actors=Json::array(),classes=Json::array(),items=Json::array();
     for(const auto& a:d.database.actors)actors.push_back(Json{{"id",a.id},{"name",a.name},{"nickname",a.nickname},
-        {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel},{"weaponId",a.weaponId},{"armorIds",a.armorIds},{"battleSpritePng",toHex(a.battleSpritePng)}});
+        {"profile",a.profile},{"classId",a.classId},{"initialLevel",a.initialLevel},{"maxLevel",a.maxLevel},{"weaponId",a.weaponId},{"armorIds",a.armorIds},{"battleSpritePng",toHex(a.battleSpritePng)},{"characterPng",toHex(a.characterPng)}});
     for(const auto& c:d.database.classes){
         Json row={{"id",c.id},{"name",c.name},{"base",c.base},{"growth",c.growth},{"combat",encodeCombat(c.combat)}};
         if(c.learnings){Json list=Json::array();for(const auto& l:*c.learnings)list.push_back(Json::array({l.level,l.skillId}));row["learnings"]=std::move(list);}
@@ -286,7 +286,7 @@ std::string encodeProject(const ProjectDocument& d) {
     };
     root["database"]["types"]=Json{{"elements",encodeTypes(d.database.elements)},{"weapons",encodeTypes(d.database.weaponTypes)},{"armors",encodeTypes(d.database.armorTypes)}};
     root["database"]["system"]=Json{{"startingGold",d.database.system.startingGold},{"encountersEnabled",d.database.system.encountersEnabled},
-        {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"sideView",d.database.system.sideView},{"battlebackPng",toHex(d.database.system.battlebackPng)},{"terms",d.database.system.terms}};
+        {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"sideView",d.database.system.sideView},{"battlebackPng",toHex(d.database.system.battlebackPng)},{"terms",d.database.system.terms},{"showFollowers",d.database.system.showFollowers}};
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -380,7 +380,7 @@ ProjectDocument decodeProject(std::string_view text) {
         std::vector<EventCommand> result;
         for(const auto& c:commands){
             EventCommand command;
-            command.kind=static_cast<CommandKind>(integer(c.at("kind"),47));
+            command.kind=static_cast<CommandKind>(integer(c.at("kind"),49));
             command.text=c.at("text").get<std::string>();
             command.index=static_cast<int>(integer(c.at("index"),maxGameValues));command.value=signedNumber(c.at("value"));if(c.contains("extra"))command.extra=static_cast<int>(integer(c.at("extra"),4));
             if(c.contains("effectMs"))command.effectMs=static_cast<int>(integer(c.at("effectMs"),60000));
@@ -497,6 +497,7 @@ ProjectDocument decodeProject(std::string_view text) {
                 for(std::size_t i=0;i<4;++i)actor.armorIds[i]=static_cast<RecordId>(integer(ids.at(i),maxRecordId));
             }
             if(row.contains("battleSpritePng"))actor.battleSpritePng=fromHex(row.at("battleSpritePng").get_ref<const std::string&>());
+            if(row.contains("characterPng"))actor.characterPng=fromHex(row.at("characterPng").get_ref<const std::string&>());
             result.database.actors.push_back(std::move(actor));
         }
         for(const auto& row:readList("classes")){
@@ -586,6 +587,7 @@ ProjectDocument decodeProject(std::string_view text) {
         if(db.contains("system")){
             const auto& system=db.at("system");auto& settings=result.database.system;
             settings.startingGold=number(system,"startingGold",maxReward);
+            if(system.contains("showFollowers"))settings.showFollowers=system.at("showFollowers").get<bool>();
             settings.encountersEnabled=system.at("encountersEnabled").get<bool>();
             settings.showEnemyHP=system.at("showEnemyHP").get<bool>();
             if(system.contains("agilityOrder"))settings.agilityOrder=system.at("agilityOrder").get<bool>();

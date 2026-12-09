@@ -48,6 +48,8 @@ QString commandLabel(const il::EventCommand& c){
         case il::CommandKind::ScrollMap:return QStringLiteral("Scroll Map: %1 tiles").arg(c.value);
         case il::CommandKind::ReturnCamera:return QStringLiteral("Return Camera to Player");
         case il::CommandKind::ShowBalloon:return QStringLiteral("Show Balloon: %1").arg(c.value);
+        case il::CommandKind::ChangeFollowers:return c.value?QStringLiteral("Change Player Followers: Show"):QStringLiteral("Change Player Followers: Hide");
+        case il::CommandKind::GatherFollowers:return QStringLiteral("Gather Followers");
         case il::CommandKind::ShowAnimation:return QStringLiteral("Show Animation: %1").arg(c.value);
         case il::CommandKind::SetMoveRoute:return QStringLiteral("Set Movement Route: %1 (%2)").arg((c.extra&2)?QStringLiteral("This Event"):c.index==0?QStringLiteral("Player"):QString::number(c.index)).arg(str(c.text).left(40));
         case il::CommandKind::ShowPicture:case il::CommandKind::MovePicture:case il::CommandKind::RotatePicture:case il::CommandKind::TintPicture:case il::CommandKind::ErasePicture:
@@ -206,7 +208,7 @@ bool editPictureOptions(QWidget* parent,il::PictureOp op,int& slot,il::PictureCo
 bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapInfo>& maps){
     QDialog dialog(parent);dialog.setWindowTitle("Event Command");
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
-    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation"});
+    auto* kind=new QComboBox;kind->addItems({"Show Text","Transfer Player","Control Switch","Set Variable","Add Variable","Self Switch A-D","IF Switch","IF Variable >=","ELSE","END","Wait (ms)","Show Choices","IF Variable =","Call Common Event","Run Lua Script","Battle Processing","Change Gold","Change Item","Change EXP","Shop Processing","Change Party Member","Change HP","Change MP","Recover All","Change State","Change Equipment","Change Weapon","Change Armor","Play / Stop BGM","Play / Stop BGS","Play / Stop ME","Play / Stop SE","Fade Out Screen","Fade In Screen","Flash Screen","Shake Screen","Tint Screen","Set Weather","Show Picture","Move Picture","Rotate Picture","Tint Picture","Erase Picture","Set Movement Route","Scroll Map","Return Camera","Show Balloon Icon","Show Animation","Change Player Followers","Gather Followers"});
     kind->setCurrentIndex(static_cast<int>(c.kind));
     auto* text=new QPlainTextEdit(str(c.text));
     auto* target=new QComboBox;for(const auto& map:maps)target->addItem(str(map.name),static_cast<quint32>(map.id));
@@ -240,6 +242,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
         }
         if(k>=38 && k<=42){index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
         if(k>=43){text->setEnabled(false);index->setEnabled(false);value->setEnabled(false);extra->setEnabled(false);}
+        if(k==48){value->setEnabled(true);value->setRange(0,1);value->setToolTip("0 hide, 1 show");}
         const auto id=target->currentData().toUInt();
         const auto it=std::find_if(maps.begin(),maps.end(),[&](const auto& map){return map.id==id;});
         tx->setRange(0,it==maps.end()?0:it->width-1);ty->setRange(0,it==maps.end()?0:it->height-1);
@@ -255,7 +258,7 @@ bool editCommand(QWidget* parent,il::EventCommand& c,const std::vector<il::MapIn
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return false;
-    if(kind->currentIndex()>=44){
+    if(kind->currentIndex()>=44 && kind->currentIndex()<=47){
         il::EventCommand next;next.kind=static_cast<il::CommandKind>(kind->currentIndex());next.index=0;next.value=1;
         if(c.kind==next.kind)next=c;
         if(!editMapVisual(parent,next))return false;c=std::move(next);return true;

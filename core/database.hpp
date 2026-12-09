@@ -19,6 +19,7 @@ struct ActorRecord {
     RecordId weaponId=0;
     std::array<RecordId,4> armorIds{}; // shield, head, body, accessory
     std::string battleSpritePng; // 9 x 6 side-view sheet
+    std::string characterPng; // 3 x 4 map sprite
 };
 struct SkillLearning {int level=1;RecordId skillId=0;};
 struct ElementRate {RecordId elementId=0;int percent=100;};
@@ -138,6 +139,7 @@ struct SystemSettings {
     std::string battlebackPng;
     std::array<std::string,static_cast<std::size_t>(Term::Count)> terms{
         "Lv","HP","MP","TP","Attack","Guard","Skill","Item","Gold","Round","(none)"};
+    bool showFollowers=true;
 };
 struct TypeRecord {RecordId id=0;std::string name;};
 struct AnimationRecord {

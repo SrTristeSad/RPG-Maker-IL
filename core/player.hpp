@@ -19,6 +19,7 @@ public:
     void face(Direction direction) noexcept {if(!moving() && directionBit(direction))facing_=direction;}
     bool moving() const noexcept {return elapsed_<duration_;}
     int animationColumn() const noexcept {return moving()?walkingColumn(true,elapsed_*stepTime/duration_):1;}
+    float motionProgress() const noexcept {return elapsed_/duration_;}
     float visualX() const noexcept;
     float visualY() const noexcept;
     bool step(const MapGrid& map,const TileProperties& properties,Direction d,int motionMs=160);

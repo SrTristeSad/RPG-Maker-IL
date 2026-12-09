@@ -129,6 +129,9 @@ void validateEvents(const std::vector<MapEvent>& events,const std::vector<MapInf
                     case CommandKind::Choice:if(!validIndex(command.index))throw std::invalid_argument("Invalid choice variable");choiceOptions(command.text);break;
                     case CommandKind::Else:if(branches.empty() || branches.back())throw std::invalid_argument("Unexpected ELSE");branches.back()=true;break;
                     case CommandKind::End:if(branches.empty())throw std::invalid_argument("Unexpected END");branches.pop_back();break;
+                    case CommandKind::ChangeFollowers:
+                        if(command.value!=0 && command.value!=1)throw std::invalid_argument("Invalid follower visibility");break;
+                    case CommandKind::GatherFollowers:break;
                     case CommandKind::ScrollMap:case CommandKind::ReturnCamera:
                         if(command.effectMs<0||command.effectMs>60000||command.extra<0||command.extra>1||
                            (command.kind==CommandKind::ScrollMap && (command.index<0||command.index>3||command.value<1||command.value>256)))
@@ -301,6 +304,8 @@ void EventSequence::advance(){
             case CommandKind::Wait:waitMs=std::clamp(c.value,1,60000);break;
             case CommandKind::Choice:choices=choiceOptions(c.text);choiceVariable_=c.index;break;
             case CommandKind::CallCommon:throw std::logic_error("Unexpanded common call");
+            case CommandKind::ChangeFollowers:case CommandKind::GatherFollowers:
+                if(followerHandler)followerHandler(c);break;
             case CommandKind::ScrollMap:case CommandKind::ReturnCamera:case CommandKind::ShowBalloon:case CommandKind::ShowAnimation:{
                 const int duration=mapVisualHandler?mapVisualHandler(c,event_):-1;
                 if(duration<0){message="Map effect target unavailable.";cursor_=commands_.size();}
