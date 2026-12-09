@@ -23,6 +23,7 @@ public:
     float visualX() const noexcept;
     float visualY() const noexcept;
     bool step(const MapGrid& map,const TileProperties& properties,Direction d,int motionMs=160);
+    bool vehicleStep(const MapGrid& map,Direction d,int motionMs);
     bool jump(const MapGrid& map,const TileProperties& properties,Direction d,int motionMs=160);
     float jumpHeight() const noexcept;
     void update(float seconds) noexcept;

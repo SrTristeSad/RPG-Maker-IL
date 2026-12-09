@@ -158,6 +158,7 @@ public:
         encounters_=game->addAction("Map Encounters...");
         audio_=game->addAction("Audio Library...");connect(audio_,&QAction::triggered,this,[this]{editAudio();});
         pictures_=game->addAction("Picture Library...");connect(pictures_,&QAction::triggered,this,[this]{editPictures();});
+        vehicles_=game->addAction("Vehicles...");connect(vehicles_,&QAction::triggered,this,[this]{editVehicles();});
         connect(encounters_,&QAction::triggered,this,[this]{editEncounters();});
         connect(party_,&QAction::triggered,this,[this]{editStartingParty();});
         connect(startPosition_,&QAction::triggered,this,[this]{setPlayerStart();});
@@ -268,7 +269,7 @@ private:
     il::MapId selectedMap_=il::initialMapId;
     il::MapEdit* edits_=nullptr;
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
-    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr;
+    QAction *startPosition_=nullptr,*character_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr,*vehicles_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
@@ -290,6 +291,7 @@ private:
         encounters_->setEnabled(open);
         audio_->setEnabled(open);
         pictures_->setEnabled(open);
+        vehicles_->setEnabled(open);
         mapNew_->setEnabled(open);
         mapEdit_->setEnabled(open);
         mapCopy_->setEnabled(open);
@@ -449,6 +451,7 @@ private:
         if(document_->playerStart && document_->playerStart->map==selectedMap_) {
             QMessageBox::warning(this,"Delete map","Move the player start to another map first.");return;
         }
+        for(const auto& v:document_->vehicles)if(v.start.map==selectedMap_){QMessageBox::warning(this,"Delete map","Move vehicle starts to another map first.");return;}
         if(il::commonReferencesMap(document_->commonEvents,selectedMap_)){
             QMessageBox::warning(this,"Delete map","Remove incoming common event transfers first.");return;
         }
@@ -465,6 +468,7 @@ private:
     void removeLeafMap(il::MapId id) {
         if(!document_ || id==il::initialMapId) throw std::invalid_argument("Cannot remove initial map");
         if(document_->playerStart && document_->playerStart->map==id) throw std::invalid_argument("Map contains player start");
+        for(const auto& v:document_->vehicles)if(v.start.map==id)throw std::invalid_argument("Map contains vehicle start");
         if(il::commonReferencesMap(document_->commonEvents,id))throw std::invalid_argument("Map referenced by common events");
         for(const auto& e:document_->events)if(il::eventReferencesMap(e,id))throw std::invalid_argument("Map is referenced by events");
         for(const auto& map:document_->maps) if(map.parent==id) throw std::invalid_argument("Map has children");
@@ -561,6 +565,50 @@ private:
         } catch (const std::exception& error) { showError("Tileset import failed",error); }
     }
 
+    void editVehicles(){
+        if(!document_)return;
+        QDialog dialog(this);dialog.setWindowTitle("Vehicles");dialog.resize(660,480);
+        auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;layout->addLayout(form);
+        const auto infos=il::mapInfos(*document_);
+        std::array<QComboBox*,3> maps{};std::array<QSpinBox*,3> xs{},ys{},speed{};
+        std::array<std::string,3> pngs{};const char* labels[]={"Boat","Ship","Airship"};
+        for(int i=0;i<3;++i){
+            auto* widget=new QWidget;auto* box=new QFormLayout(widget);
+            maps[i]=new QComboBox;maps[i]->addItem("(Disabled)",0u);
+            for(const auto& map:infos)maps[i]->addItem(fromUtf8(map.name),static_cast<quint32>(map.id));
+            xs[i]=new QSpinBox;ys[i]=new QSpinBox;speed[i]=new QSpinBox;speed[i]->setRange(80,2000);speed[i]->setValue(i==0?160:i==1?120:80);
+            auto update=[&,i]{
+                const auto id=maps[i]->currentData().toUInt();const auto it=std::find_if(infos.begin(),infos.end(),[&](const auto& m){return m.id==id;});
+                xs[i]->setRange(0,it==infos.end()?0:it->width-1);ys[i]->setRange(0,it==infos.end()?0:it->height-1);
+            };
+            connect(maps[i],&QComboBox::currentIndexChanged,&dialog,[update](int){update();});update();
+            for(const auto& v:document_->vehicles)if(static_cast<int>(v.kind)==i){
+                maps[i]->setCurrentIndex(maps[i]->findData(static_cast<quint32>(v.start.map)));xs[i]->setValue(v.start.cell.x);ys[i]->setValue(v.start.cell.y);speed[i]->setValue(v.motionMs);pngs[i]=v.png;
+            }
+            auto* row=new QWidget;auto* horizontal=new QHBoxLayout(row);horizontal->setContentsMargins(0,0,0,0);
+            horizontal->addWidget(xs[i]);horizontal->addWidget(ys[i]);horizontal->addWidget(speed[i]);
+            auto* image=new QPushButton(pngs[i].empty()?"Import 3x4 PNG":"Replace PNG");auto* clear=new QPushButton("Clear");
+            auto* images=new QWidget;auto* imageRow=new QHBoxLayout(images);imageRow->setContentsMargins(0,0,0,0);imageRow->addWidget(image);imageRow->addWidget(clear);
+            connect(image,&QPushButton::clicked,&dialog,[&,i,image]{
+                const auto path=QFileDialog::getOpenFileName(&dialog,"Vehicle Sprite",{},"PNG (*.png)");if(path.isEmpty())return;
+                try{QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>static_cast<qint64>(il::maxTilesetBytes))throw std::invalid_argument("Invalid file size");
+                    const auto bytes=file.readAll();std::string png(bytes.constData(),static_cast<std::size_t>(bytes.size()));il::characterSheetSize(png);
+                    if(QImage::fromData(bytes,"PNG").isNull())throw std::invalid_argument("Invalid PNG");
+                    pngs[i]=std::move(png);image->setText("Replace PNG");
+                }catch(const std::exception& error){QMessageBox::warning(&dialog,"Vehicle",QString::fromUtf8(error.what()));}
+            });
+            connect(clear,&QPushButton::clicked,&dialog,[&,i,image]{pngs[i].clear();image->setText("Import 3x4 PNG");});
+            box->addRow("Start map",maps[i]);box->addRow("X / Y / motion ms",row);box->addRow("Sprite",images);form->addRow(labels[i],widget);
+        }
+        auto* note=new QLabel("Boat: terrain tag 1. Ship: tags 1 and 2. Airship: flies over tiles; lands on walkable non-water tiles. Mark water tiles as impassable on foot.");note->setWordWrap(true);layout->addWidget(note);
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        if(dialog.exec()!=QDialog::Accepted)return;
+        std::vector<il::VehicleDefinition> next;
+        for(int i=0;i<3;++i)if(const auto map=maps[i]->currentData().toUInt())next.push_back({static_cast<il::VehicleKind>(i),{map,{xs[i]->value(),ys[i]->value()}},std::move(pngs[i]),speed[i]->value()});
+        try{il::validateVehicles(next,infos);document_->vehicles=std::move(next);dirty_=true;refresh();}
+        catch(const std::exception& error){QMessageBox::warning(this,"Vehicles",QString::fromUtf8(error.what()));}
+    }
     void editPictures(){
         if(!document_)return;auto staged=document_->pictures;
         QDialog dialog(this);dialog.setWindowTitle("Picture Library");dialog.resize(700,480);

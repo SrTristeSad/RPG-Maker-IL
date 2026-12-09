@@ -267,6 +267,9 @@ std::string encodeProject(const ProjectDocument& d) {
     Json pictures=Json::array();
     for(const auto& p:d.pictures)pictures.push_back(Json{{"id",p.id},{"name",p.name},{"png",toHex(p.png)}});
     root["pictures"]=std::move(pictures);
+    Json vehicles=Json::array();
+    for(const auto& v:d.vehicles)vehicles.push_back(Json{{"kind",static_cast<int>(v.kind)},{"map",v.start.map},{"x",v.start.cell.x},{"y",v.start.cell.y},{"png",toHex(v.png)},{"motionMs",v.motionMs}});
+    root["vehicles"]=std::move(vehicles);
     Json encounters=Json::array();
     for(const auto& table:d.encounters){
         Json entries=Json::array();
@@ -612,6 +615,13 @@ ProjectDocument decodeProject(std::string_view text) {
             result.encounters.push_back(std::move(table));
         }
     }
+    if(root.contains("vehicles")){
+        const auto& list=root.at("vehicles");if(!list.is_array()||list.size()>3)throw std::invalid_argument("Invalid vehicles");
+        for(const auto& v:list)result.vehicles.push_back({
+            static_cast<VehicleKind>(integer(v.at("kind"),2)),
+            {static_cast<MapId>(integer(v.at("map"),maxMapId)),{static_cast<int>(integer(v.at("x"),255)),static_cast<int>(integer(v.at("y"),255))}},
+            fromHex(v.at("png").get_ref<const std::string&>()),static_cast<int>(integer(v.at("motionMs"),2000))});
+    }
     if(root.contains("pictures")){
         const auto& list=root.at("pictures");if(!list.is_array()||list.size()>maxPictureAssets)throw std::invalid_argument("Invalid picture library");
         std::size_t total=0;
@@ -662,6 +672,7 @@ void validateRpgReferences(const ProjectDocument& document){
     validateEncounters(document.encounters,mapInfos(document),document.database);
     validateAudio(document.audio);
     validatePictures(document.pictures);
+    validateVehicles(document.vehicles,mapInfos(document));
     const auto check=[&](const std::vector<EventCommand>& commands){
         for(const auto& c:commands){
             if(c.kind==CommandKind::ShowAnimation && !findAnimation(document.database,static_cast<RecordId>(c.value)))throw std::invalid_argument("Missing map animation");

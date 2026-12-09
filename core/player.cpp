@@ -54,6 +54,14 @@ bool Player::step(const MapGrid& map,const TileProperties& properties,Direction 
     elapsed_=0;duration_=std::clamp(motionMs,80,2000)/1000.f;jumping_=false;
     return true;
 }
+bool Player::vehicleStep(const MapGrid& map,Direction d,int motionMs){
+    if(moving()||!directionBit(d))return false;
+    Cell next=cell_;
+    switch(d){case Direction::Down:++next.y;break;case Direction::Left:--next.x;break;
+        case Direction::Right:++next.x;break;case Direction::Up:--next.y;break;default:return false;}
+    if(!map.contains(next.x,next.y,0))return false;
+    facing_=d;previous_=cell_;cell_=next;elapsed_=0;duration_=std::clamp(motionMs,80,2000)/1000.f;jumping_=false;return true;
+}
 bool Player::jump(const MapGrid& map,const TileProperties& properties,Direction d,int motionMs){
     if(moving() || !directionBit(d))return false;
     Cell next=cell_;

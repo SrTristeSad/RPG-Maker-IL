@@ -9,6 +9,7 @@
 #include "database.hpp"
 #include "encounters.hpp"
 #include "audio.hpp"
+#include "vehicles.hpp"
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -33,6 +34,7 @@ struct ProjectDocument {
     std::vector<EncounterTable> encounters{};
     AudioLibrary audio{};
     PictureLibrary pictures{};
+    std::vector<VehicleDefinition> vehicles{};
 };
 void validateRpgReferences(const ProjectDocument& document);
 std::vector<RecordId> initialParty(const ProjectDocument& document);

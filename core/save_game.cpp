@@ -33,7 +33,10 @@ void validate(const ProjectDocument& doc,const SaveGame& save){
     if(!inBounds(map,save.position.cell)||!directionBit(save.facing))throw std::invalid_argument("Invalid saved player position");
     bool passable=false;for(auto dir:{Direction::Down,Direction::Left,Direction::Right,Direction::Up})
         if(tilePassable(map,doc.properties,save.position.cell.x,save.position.cell.y,dir))passable=true;
-    if(!passable)throw std::invalid_argument("Saved player tile blocked");
+    validateVehicleState(doc.vehicles,mapInfos(doc),save.vehicles,save.position);
+    if(save.vehicles.aboard){
+        if(!vehicleTerrain(*save.vehicles.aboard,map,doc.properties,save.position.cell))throw std::invalid_argument("Saved vehicle terrain invalid");
+    }else if(!passable)throw std::invalid_argument("Saved player tile blocked");
     if(save.party.actors.size()>maxPartySize || save.party.gold<0 || save.party.gold>maxStoredMoney)throw std::invalid_argument("Invalid saved party");
     std::set<RecordId> seen;
     const auto validateActor=[&](const PartyActor& a){
@@ -77,10 +80,11 @@ struct TemporaryDirectory{
     ~TemporaryDirectory(){if(!path.empty()){std::error_code error;std::filesystem::remove_all(path,error);}}
 };
 }
-SaveGame captureGame(const ProjectDocument& doc,const Player& player,MapId map,const Party& party,const GameState& state){
+SaveGame captureGame(const ProjectDocument& doc,const Player& player,MapId map,const Party& party,const GameState& state,const VehicleState* vehicles){
     if(player.moving())throw std::invalid_argument("Cannot save while moving");
     SaveGame save{{map,player.cell()},player.facing(),party,state,{}};
     for(const auto& e:doc.events)save.eventPositions.emplace(e.id,e.cell);
+    save.vehicles=vehicles?*vehicles:initialVehicles(doc.vehicles);
     validate(doc,save);return save;
 }
 std::string encodeSave(const ProjectDocument& doc,const SaveGame& save){
@@ -105,6 +109,10 @@ std::string encodeSave(const ProjectDocument& doc,const SaveGame& save){
         {"position",Json::array({save.position.map,save.position.cell.x,save.position.cell.y,static_cast<int>(save.facing)})},
         {"gold",save.party.gold},{"actors",std::move(actors)},{"reserves",std::move(reserves)},{"inventory",std::move(inventory)},{"switches",std::move(switches)},
         {"variables",std::move(variables)},{"selfSwitches",std::move(local)},{"eventPositions",std::move(positions)}};
+    Json vehicles=Json::array();
+    for(const auto& v:save.vehicles.positions)vehicles.push_back(Json::array({static_cast<int>(v.kind),v.position.map,v.position.cell.x,v.position.cell.y,static_cast<int>(v.facing)}));
+    root["vehicles"]=std::move(vehicles);
+    root["aboard"]=save.vehicles.aboard?static_cast<int>(*save.vehicles.aboard):-1;
     auto text=root.dump();if(text.size()>maxSaveBytes)throw std::invalid_argument("Save too large");return text;
 }
 SaveGame decodeSave(const ProjectDocument& doc,std::string_view text){
@@ -150,6 +158,14 @@ SaveGame decodeSave(const ProjectDocument& doc,std::string_view text){
         for(int i=0;i<4;++i)flags[i]=row.at(1).at(i).get<bool>();if(!save.state.selfSwitches.emplace(event(row.at(0)),flags).second)throw std::invalid_argument("Duplicate self switch");}
     for(const auto& row:list("eventPositions",maxEvents)){tuple(row,3);Cell cell{static_cast<int>(integer(row.at(1),0,255)),static_cast<int>(integer(row.at(2),0,255))};
         if(!save.eventPositions.emplace(event(row.at(0)),cell).second)throw std::invalid_argument("Duplicate event position");}
+    if(root.contains("vehicles")){
+        for(const auto& row:list("vehicles",3)){
+            tuple(row,5);save.vehicles.positions.push_back({static_cast<VehicleKind>(integer(row.at(0),0,2)),
+                {static_cast<MapId>(integer(row.at(1),1,maxMapId)),{static_cast<int>(integer(row.at(2),0,255)),static_cast<int>(integer(row.at(3),0,255))}},
+                static_cast<Direction>(integer(row.at(4),0,3))});
+        }
+        const auto aboard=integer(root.at("aboard"),-1,2);if(aboard>=0)save.vehicles.aboard=static_cast<VehicleKind>(aboard);
+    }else save.vehicles=initialVehicles(doc.vehicles);
     validate(doc,save);return save;
 }
 void writeSave(const std::filesystem::path& path,const ProjectDocument& doc,const SaveGame& save){

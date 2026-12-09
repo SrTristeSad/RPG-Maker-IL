@@ -8,8 +8,9 @@ struct SaveGame {
     Party party;
     GameState state;
     std::map<EventId,Cell> eventPositions;
+    VehicleState vehicles;
 };
-SaveGame captureGame(const ProjectDocument&,const Player&,MapId,const Party&,const GameState&);
+SaveGame captureGame(const ProjectDocument&,const Player&,MapId,const Party&,const GameState&,const VehicleState* vehicles=nullptr);
 std::string encodeSave(const ProjectDocument&,const SaveGame&);
 SaveGame decodeSave(const ProjectDocument&,std::string_view);
 void writeSave(const std::filesystem::path&,const ProjectDocument&,const SaveGame&);
