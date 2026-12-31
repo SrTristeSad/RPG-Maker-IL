@@ -1,5 +1,6 @@
 #include "asset_library.hpp"
 #include "project_io.hpp"
+#include "autotile.hpp"
 #include <algorithm>
 #include <cctype>
 #include <set>
@@ -73,7 +74,56 @@ std::vector<int> artTilesetDestinations(std::string_view slot) {
     if(slot=="A5")return {static_cast<int>(a5SheetSlot)};
     throw std::invalid_argument("Unsupported art tileset slot");
 }
+TileId artPresetTileId(const ArtAsset& a,int destination,int index) {
+    const auto slots=artTilesetDestinations(a.slot);
+    if(a.type!=ArtType::Tileset||std::find(slots.begin(),slots.end(),destination)==slots.end()||index<0)
+        throw std::invalid_argument("Invalid collision preset destination");
+    TileId base=0;int count=0;
+    switch(destination) {
+    case a1SheetSlot:base=a1TileBase;count=a1TileCount;break;
+    case a2SheetSlot:base=a2TileBase;count=a2TileCount;break;
+    case a3SheetSlot:base=a3TileBase;count=a3TileCount;break;
+    case a4SheetSlot:base=a4TileBase;count=a4TileCount;break;
+    case a5SheetSlot:base=a5TileBase;count=a5TileCount;break;
+    default:
+        if(destination<0||destination>3||index>=256||index%16>=a.width/48||index/16>=a.height/48)
+            throw std::invalid_argument("Collision preset outside static tileset");
+        base=importedTileBase+destination*importedTilesPerSheet;count=256;
+    }
+    if(index>=count)throw std::invalid_argument("Collision preset outside tileset");
+    return base+static_cast<TileId>(index);
+}
+void validateArtCollisionPresets(const ArtAsset& a) {
+    if(a.collisionPresets.empty())return;
+    if(a.type!=ArtType::Tileset||a.collisionPresets.size()>256)
+        throw std::invalid_argument("Invalid collision preset count or asset type");
+    const auto dest=artTilesetDestinations(a.slot).front();
+    std::set<int> seen;
+    for(const auto& p:a.collisionPresets) {
+        artPresetTileId(a,dest,p.index);
+        if(!seen.insert(p.index).second||p.kind<ArtCollisionKind::Ground||p.kind>ArtCollisionKind::NoLanding)
+            throw std::invalid_argument("Invalid or duplicate collision preset");
+    }
+}
+namespace {
+TileFlags applyPreset(TileFlags existing,ArtCollisionKind kind) {
+    // Collision/navigation only. Other attributes and arbitrary terrain tags
+    // are preserved; star is cleared because a preset is a physical surface.
+    auto flags=static_cast<TileFlags>(existing&~(blockAll|navigationMask|aboveCharacter));
+    Navigation n=Navigation::Dry;
+    switch(kind) {
+    case ArtCollisionKind::Ground:break;
+    case ArtCollisionKind::Wall:flags|=blockAll;break;
+    case ArtCollisionKind::Shallow:n=Navigation::Shallow;flags|=blockAll;break;
+    case ArtCollisionKind::Deep:n=Navigation::Deep;flags|=blockAll;break;
+    case ArtCollisionKind::Waterfall:n=Navigation::Waterfall;flags|=blockAll;break;
+    case ArtCollisionKind::NoLanding:n=Navigation::NoLanding;break;
+    }
+    return static_cast<TileFlags>(flags|navigationFlags(n));
+}
+}
 void validateArtAsset(const ArtAsset& a,std::string_view png) {
+    validateArtCollisionPresets(a);
     if(!validArtPath(a.path)||png.size()!=a.bytes)throw std::invalid_argument("Invalid art path or file size");
     const auto size=pngImageSize(png);
     if(size.width!=a.width||size.height!=a.height)throw std::invalid_argument("Art dimensions differ from the manifest");
@@ -99,7 +149,7 @@ void validateArtAsset(const ArtAsset& a,std::string_view png) {
     }
 }
 int importArtAsset(ProjectDocument& doc,const ArtLibrary& library,const ArtAsset& a,std::string png,
-                   ArtTarget target,int destination,bool replace,TilesetId profile) {
+                   ArtTarget target,int destination,bool replace,TilesetId profile,bool applyCollisionPresets) {
     validateArtAsset(a,png);
     // Stage changes and credits together; no partial import on failed limits or replacement refusal.
     auto next=doc;
@@ -114,6 +164,13 @@ int importArtAsset(ProjectDocument& doc,const ArtLibrary& library,const ArtAsset
             throw std::invalid_argument("Choose a compatible tileset slot");
         auto& sheets=tilesetSheets(next,profile);
         if(!sheets[destination].empty()&&!replace)throw std::invalid_argument("Tileset replacement was not confirmed");
+        if(applyCollisionPresets) {
+            auto& properties=tilesetProperties(next,profile);
+            for(const auto& p:a.collisionPresets) {
+                const auto id=artPresetTileId(a,destination,p.index);
+                properties.set(id,applyPreset(properties.flags(id),p.kind));
+            }
+        }
         sheets[destination]=std::move(png);result=destination;break;
     }
     case ArtTarget::Player:

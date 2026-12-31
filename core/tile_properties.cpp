@@ -1,6 +1,7 @@
 #include "tile_properties.hpp"
 #include "map_edit.hpp"
 #include <stdexcept>
+#include <optional>
 
 namespace il {
 TileFlags directionBit(Direction d) noexcept {
@@ -14,6 +15,7 @@ TileFlags directionBit(Direction d) noexcept {
 }
 bool validProperties(TileId id,TileFlags flags) noexcept {
     return id!=0 && (flags&~validTileFlags)==0 &&
+           navigationType(flags)<=Navigation::NoLanding &&
            (!(flags&aboveCharacter) || !isGroundTile(id));
 }
 TileFlags TileProperties::flags(TileId id) const noexcept {
@@ -28,17 +30,36 @@ void TileProperties::set(TileId id,TileFlags value) {
         throw std::invalid_argument("Too many tile property overrides");
     entries_[id]=value;
 }
-bool tilePassable(const MapGrid& map,const TileProperties& properties,int x,int y,Direction d) {
-    const auto bit=directionBit(d);
-    if (!bit || !map.contains(x,y,0)) return false;
+namespace {
+std::optional<TileFlags> surfaceFlags(const MapGrid& map,const TileProperties& properties,int x,int y) {
+    if(!map.contains(x,y,0))return {};
     for(int z=MapGrid::layerCount-1;z>=0;--z) {
         const auto id=map.tile(x,y,z);
-        if (!id) continue;
-        const auto flags=properties.flags(id);
-        if (flags&aboveCharacter) continue;
-        return (flags&bit)==0;
+        if(!id)continue;
+        const auto f=properties.flags(id);
+        if(!(f&aboveCharacter))return f;
     }
-    return false;
+    return {};
+}
+}
+bool waterSurface(Navigation n) noexcept {
+    return n==Navigation::Shallow||n==Navigation::Deep||n==Navigation::Waterfall;
+}
+Navigation navigationSurface(const MapGrid& map,const TileProperties& properties,int x,int y) {
+    const auto flags=surfaceFlags(map,properties,x,y);
+    if(!flags)return Navigation::Legacy; // empty or only star tiles: no ground/water
+    const auto navigation=navigationType(*flags);
+    if(navigation!=Navigation::Legacy)return navigation;
+    const auto tag=(*flags&terrainMask)>>12;
+    return tag==1?Navigation::Shallow:tag==2?Navigation::Deep:Navigation::Dry;
+}
+bool tilePassable(const MapGrid& map,const TileProperties& properties,int x,int y,Direction d) {
+    const auto bit=directionBit(d);
+    if(!bit)return false;
+    const auto flags=surfaceFlags(map,properties,x,y);
+    // Explicit water is always impassable on foot. Legacy directional flags
+    // retain their original meaning for compatibility with old projects.
+    return flags&&!waterSurface(navigationType(*flags))&&(*flags&bit)==0;
 }
 bool canStep(const MapGrid& map,const TileProperties& properties,int x,int y,Direction d) {
     if (!tilePassable(map,properties,x,y,d)) return false;
@@ -72,3 +93,4 @@ int terrainTag(const MapGrid& map,const TileProperties& properties,int x,int y) 
     return 0;
 }
 }
+

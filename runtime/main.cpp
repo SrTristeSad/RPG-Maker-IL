@@ -677,12 +677,15 @@ int main(int argc,char** argv){
             sequence.begin(*guide);
             if(sequence.message!="Welcome!")return 8;
         }
+        il::Vehicles vehicles(document.vehicles);
         const auto transfer=[&](il::PlayerStart target){
+            // Do not detach the player from a mounted vessel or corrupt saves.
+            if(vehicles.aboard()){sequence.message="Disembark before changing maps.";return;}
             const auto* destination=findMap(target.map);
             bool passable=false;
             for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
                 if(il::tilePassable(*destination,il::mapProperties(document,target.map),target.cell.x,target.cell.y,dir))passable=true;
-            if(!passable || il::eventBlocks(document.events,target.map,target.cell,sequence.state)){
+            if(!passable || il::eventBlocks(document.events,target.map,target.cell,sequence.state)||vehicles.occupied(target.map,target.cell,false)){
                 sequence.message="Transfer destination is blocked.";return;
             }
             loadMapTextures(target.map);
@@ -740,7 +743,7 @@ int main(int argc,char** argv){
         }
         FieldMenu field;ShopMenu shop;bool shopOpen=false;
         const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
-        il::Vehicles vehicles(document.vehicles);std::map<il::VehicleKind,TexturePtr> vehicleTextures;
+        std::map<il::VehicleKind,TexturePtr> vehicleTextures;
         for(const auto& v:document.vehicles)if(!v.png.empty())vehicleTextures.emplace(v.kind,loadCharacter(renderer.get(),v.png));
         il::Followers followers;followers.setVisible(document.database.system.showFollowers);
         std::map<il::RecordId,TexturePtr> actorMapTextures;

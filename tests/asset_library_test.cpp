@@ -1,4 +1,5 @@
 #include "asset_library.hpp"
+#include "autotile.hpp"
 #include "project_io.hpp"
 #include <filesystem>
 #include <fstream>
@@ -51,6 +52,27 @@ int main() {
         CHECK(rejects([&]{il::importArtAsset(doc,lib,tile,header(768,height),il::ArtTarget::Tileset,index);}));
     }
     CHECK(rejects([&]{il::artTilesetDestinations("A6");}));
+    auto water=asset(il::ArtType::Tileset,768,576,"water");water.slot="A1";
+    water.collisionPresets={{0,il::ArtCollisionKind::Shallow},{5,il::ArtCollisionKind::Waterfall},{6,il::ArtCollisionKind::Deep}};
+    doc.properties.set(il::a1TileBase,il::damageFlag|il::blockUp|0x7000);
+    CHECK(il::importArtAsset(doc,lib,water,header(768,576),il::ArtTarget::Tileset,il::a1SheetSlot,true)==il::a1SheetSlot);
+    CHECK(doc.properties.flags(il::a1TileBase)==(il::damageFlag|il::blockUp|0x7000));
+    const auto profile=il::createTilesetProfile(doc,"Navigation");
+    CHECK(il::importArtAsset(doc,lib,water,header(768,576),il::ArtTarget::Tileset,il::a1SheetSlot,false,profile,true)==il::a1SheetSlot);
+    CHECK(il::navigationType(il::tilesetProperties(doc,profile).flags(il::a1TileBase))==il::Navigation::Shallow);
+    CHECK(il::navigationType(il::tilesetProperties(doc,profile).flags(il::a1TileBase+5))==il::Navigation::Waterfall);
+    CHECK(il::tilesetProperties(doc,profile).flags(il::a1TileBase+6)&il::blockAll);
+    CHECK(doc.properties.flags(il::a1TileBase)==(il::damageFlag|il::blockUp|0x7000));
+    CHECK(il::importArtAsset(doc,lib,water,header(768,576),il::ArtTarget::Tileset,il::a1SheetSlot,true,il::defaultTilesetId,true)==il::a1SheetSlot);
+    CHECK(doc.properties.flags(il::a1TileBase)==(il::damageFlag|il::blockAll|0x7000|il::navigationFlags(il::Navigation::Shallow)));
+    auto malformed=water;malformed.collisionPresets.push_back({0,il::ArtCollisionKind::Wall});
+    CHECK(rejects([&]{il::validateArtCollisionPresets(malformed);}));
+    malformed=water;malformed.collisionPresets[0].index=16;
+    CHECK(rejects([&]{il::validateArtCollisionPresets(malformed);}));
+    auto stat=asset(il::ArtType::Tileset,96,96,"static");stat.slot="B-E";
+    CHECK(il::artPresetTileId(stat,2,17)==il::importedTileBase+2*il::importedTilesPerSheet+17);
+    CHECK(rejects([&]{il::artPresetTileId(stat,2,2);}));
+
     a=asset(il::ArtType::Character,144,192,"hero");
     CHECK(il::importArtAsset(doc,lib,a,header(144,192),il::ArtTarget::Player)==0);
     CHECK(rejects([&]{il::importArtAsset(doc,lib,a,header(144,192),il::ArtTarget::Actor,42);}));
@@ -72,6 +94,7 @@ int main() {
     CHECK(il::validArtPath("IL/subfolder/good.png"));
     auto reopened=il::decodeProject(il::encodeProject(doc));
     CHECK(reopened.artCredits==doc.artCredits&&reopened.pictures.size()==3&&reopened.characterPng==doc.characterPng);
+    CHECK(reopened.properties.entries()==doc.properties.entries()&&il::tilesetProperties(reopened,profile).entries()==il::tilesetProperties(doc,profile).entries());
     CHECK(reopened.sheets[il::a1SheetSlot]==header(768,576)&&reopened.sheets[il::a4SheetSlot]==header(768,720));
     CHECK(reopened.database.system.iconset==2&&reopened.sheets[il::a5SheetSlot]==header(384,768));
     CHECK(rejects([&]{auto bad=doc;bad.artCredits.push_back(lib.credit);il::encodeProject(bad);}));
@@ -104,5 +127,13 @@ int main() {
         CHECK(loaded.assets[0].slot==spec.first);
         CHECK(il::readArtAsset(loaded,loaded.assets[0])==header(768,spec.second));
     }
+    const auto writePresets=[&](std::string_view presets){
+        std::ofstream manifest(folder/"manifest.json",std::ios::binary);
+        manifest<<"{\"library_id\":\"test-pack\",\"name\":\"Test art\",\"author\":\"Test author\",\"license\":\"CC0-1.0\",\"original_archive_sha256\":\""<<std::string(64,'a')<<"\",\"assets\":[{\"type\":\"tileset\",\"slot\":\"A1\",\"path\":\"IL/ground.png\",\"width\":768,\"height\":576,\"bytes\":33,\"collision_presets\":"<<presets<<"}]}";
+    };
+    writePresets(R"([{"index":0,"kind":"shallow"},{"index":5,"kind":"waterfall"}])");
+    CHECK(il::loadArtLibrary(folder).assets[0].collisionPresets.size()==2);
+    for(const auto* invalid:{R"([{"index":16,"kind":"ground"}])",R"([{"index":0,"kind":"unknown"}])",R"([{"index":0,"kind":"wall"},{"index":0,"kind":"ground"}])",R"({"index":0,"kind":"ground"})"})
+    {writePresets(invalid);CHECK(rejects([&]{il::loadArtLibrary(folder);}));}
     std::cout<<"Art library tests passed\n";
 }
