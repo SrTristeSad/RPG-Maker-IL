@@ -1,4 +1,5 @@
 #include "project_io.hpp"
+#include "game_export.hpp"
 #include "autotile.hpp"
 #include "map_workspace.hpp"
 #include "event_dialog.hpp"
@@ -96,6 +97,8 @@ public:
         saveAs_ = file->addAction("Save Project &As...");
         saveAs_->setShortcut(QKeySequence::SaveAs);
         connect(saveAs_,&QAction::triggered,this,[this]{ saveProject(true); });
+        export_=file->addAction("Export Windows Game...");
+        connect(export_,&QAction::triggered,this,[this]{exportGameDialog();});
         file->addSeparator();
         auto* quit = file->addAction("E&xit");
         quit->setShortcut(QKeySequence::Quit);
@@ -333,6 +336,23 @@ public:
         }catch(const std::exception&){return false;}
     }
 
+    bool exportExampleSmokeTest(const QString& destination) {
+        try {
+            openAlphaExample();
+            if(!document_||!path_.isEmpty()||!dirty_)return false;
+            // Export the working map history, not the original example on disk.
+            const auto before=histories_.at(il::initialMapId).grid().region(0,0);
+            const auto after=(before+1)%256;
+            if(!histories_.at(il::initialMapId).apply({{0,0,il::MapGrid::regionChannel,after}}))return false;
+            const auto report=exportGame(destination);
+            const auto exported=il::loadProject(nativePath(QDir(destination).filePath(il::exportedProject)));
+            const auto original=il::loadProject(nativePath(alphaExamplePath()));
+            return dirty_&&path_.isEmpty()&&report.artLicenseFiles==8&&
+                   exported.map.region(0,0)==after&&original.map.region(0,0)==before&&
+                   exported.artCredits==original.artCredits&&exported.maps.size()==2;
+        }catch(const std::exception&){return false;}
+    }
+
 protected:
     void closeEvent(QCloseEvent* event) override {
         if (confirmDiscard()) event->accept();
@@ -351,12 +371,18 @@ private:
     QAction *startPosition_=nullptr,*character_=nullptr,*generator_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr,*vehicles_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr, *artLibraries_ = nullptr, *tilesetProfiles_ = nullptr;
-    QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
+    QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr, *export_=nullptr;
 
     void refresh() {
         const bool open = document_.has_value();
         save_->setEnabled(open);
         saveAs_->setEnabled(open);
+#ifdef Q_OS_WIN
+        export_->setEnabled(open);
+#else
+        export_->setEnabled(false);
+        export_->setToolTip("Windows export requires a staged Windows editor build.");
+#endif
         close_->setEnabled(open);
         import_->setEnabled(open);
         artLibraries_->setEnabled(open);
@@ -443,11 +469,15 @@ private:
         refresh();
     }
 
-    void writeDocument(const QString& path) {
+    il::ProjectDocument currentSnapshot() const {
         if (!document_) throw std::logic_error("No project open");
         auto snapshot=*document_;
         snapshot.map=histories_.at(il::initialMapId).grid();
         for(auto& map:snapshot.maps) map.grid=histories_.at(map.id).grid();
+        return snapshot;
+    }
+    void writeDocument(const QString& path) {
+        auto snapshot=currentSnapshot();
         il::saveProject(nativePath(path),snapshot);
         *document_=std::move(snapshot);
         path_=path;
@@ -1013,6 +1043,36 @@ private:
             document_->characterPng=png;dirty_=true;refresh();
         } catch(const std::exception& error){showError("Player sprite import failed",error);}
     }
+    il::GameExportResult exportGame(const QString& destination) const {
+        const auto source=QDir(QCoreApplication::applicationDirPath()).filePath("runtime-template");
+        return il::exportWindowsGame(currentSnapshot(),nativePath(source),nativePath(destination));
+    }
+    void exportGameDialog() {
+        if(!document_)return;
+        const auto parent=QFileDialog::getExistingDirectory(this,"Choose parent folder for exported game");
+        if(parent.isEmpty())return;
+        bool ok=false;
+        const auto name=QInputDialog::getText(this,"Export Windows Game","Name of new game folder:",
+                       QLineEdit::Normal,"Game",&ok).trimmed();
+        if(!ok)return;
+        const auto invalid=QStringLiteral("<>:\"/\\|?*");
+        const auto base=name.section('.',0,0).toUpper();
+        const bool reserved=base=="CON"||base=="PRN"||base=="AUX"||base=="NUL"||
+             ((base.startsWith("COM")||base.startsWith("LPT"))&&base.size()==4&&base.back().unicode()>='1'&&base.back().unicode()<='9');
+        if(name.isEmpty()||name.size()>100||name.endsWith('.')||reserved||
+           std::any_of(name.begin(),name.end(),[&](QChar c){return c.unicode()<32||invalid.contains(c);})){
+            QMessageBox::warning(this,"Export Windows Game","Choose a valid new Windows folder name.");
+            return;
+        }
+        const auto destination=QDir(parent).filePath(name);
+        try{
+            const auto report=exportGame(destination);
+            QMessageBox::information(this,"Game exported",
+                QString("Exported to:\n%1\n\nRun Game.exe in that folder.\n%2 runtime files and %3 art license documents preserved.\n"
+                        "This is an Alpha test export; review dependency licenses before public distribution.")
+                    .arg(destination).arg(static_cast<qulonglong>(report.runtimeFiles)).arg(static_cast<qulonglong>(report.artLicenseFiles)));
+        }catch(const std::exception& error){showError("Windows game export failed",error);}
+    }
     void startRuntime() {
         if(!document_) return;
         if(document_->playerStart) {
@@ -1042,7 +1102,13 @@ int main(int argc,char** argv) {
     QCoreApplication::setApplicationVersion("0.0.1");
     EditorWindow window;
     window.show();
-    if (app.arguments().contains("--smoke-example")) {
+    if (app.arguments().contains("--smoke-export-example")) {
+        const auto args=app.arguments();
+        if(args.size()!=3||args.at(1)!="--smoke-export-example")return 1;
+        QTimer::singleShot(0,&app,[&app,&window,destination=args.at(2)]{
+            app.exit(window.exportExampleSmokeTest(destination) ? 0 : 1);
+        });
+    } else if (app.arguments().contains("--smoke-example")) {
         QTimer::singleShot(0,&app,[&app,&window]{ app.exit(window.alphaExampleSmokeTest() ? 0 : 1); });
     } else if (app.arguments().contains("--smoke-test")) {
         QTimer::singleShot(0,&app,[&app,&window]{ app.exit(window.smokeTest() ? 0 : 1); });
