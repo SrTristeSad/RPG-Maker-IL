@@ -77,7 +77,7 @@ ArtLibrary loadArtLibrary(const fs::path& folder) {
         a.bytes=static_cast<std::size_t>(number(r.at("bytes"),1,static_cast<int>(maxTilesetBytes)));
         if(a.type==ArtType::Tileset) {
             a.slot=r.at("slot").get<std::string>();
-            if(a.slot!="B-E"&&a.slot!="A5")throw std::invalid_argument("Unsupported tileset slot");
+            artTilesetDestinations(a.slot);
         }
         if(a.type==ArtType::Animation) {
             a.columns=number(r.at("columns"),1,16);a.rows=number(r.at("rows"),1,16);

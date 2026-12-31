@@ -64,6 +64,15 @@ void validateArtCredits(const std::vector<ArtCredit>& credits) {
         }
     }
 }
+std::vector<int> artTilesetDestinations(std::string_view slot) {
+    if(slot=="B-E")return {0,1,2,3};
+    if(slot=="A1")return {static_cast<int>(a1SheetSlot)};
+    if(slot=="A2")return {static_cast<int>(a2SheetSlot)};
+    if(slot=="A3")return {static_cast<int>(a3SheetSlot)};
+    if(slot=="A4")return {static_cast<int>(a4SheetSlot)};
+    if(slot=="A5")return {static_cast<int>(a5SheetSlot)};
+    throw std::invalid_argument("Unsupported art tileset slot");
+}
 void validateArtAsset(const ArtAsset& a,std::string_view png) {
     if(!validArtPath(a.path)||png.size()!=a.bytes)throw std::invalid_argument("Invalid art path or file size");
     const auto size=pngImageSize(png);
@@ -71,9 +80,7 @@ void validateArtAsset(const ArtAsset& a,std::string_view png) {
     switch(a.type) {
     case ArtType::Tileset: {
         TilesetSheets slots{};
-        if(a.slot=="A5")slots[a5SheetSlot]=png;
-        else if(a.slot=="B-E")slots[0]=png;
-        else throw std::invalid_argument("Unsupported art tileset slot");
+        slots[artTilesetDestinations(a.slot).front()]=png;
         validateSheets(slots);break;
     }
     case ArtType::Character: characterSheetSize(png);break;
@@ -101,7 +108,9 @@ int importArtAsset(ProjectDocument& doc,const ArtLibrary& library,const ArtAsset
     int result=0;
     switch(target) {
     case ArtTarget::Tileset: {
-        if(a.type!=ArtType::Tileset||(a.slot=="A5"?destination!=static_cast<int>(a5SheetSlot):destination<0||destination>3))
+        if(a.type!=ArtType::Tileset)throw std::invalid_argument("Choose a tileset asset");
+        const auto destinations=artTilesetDestinations(a.slot);
+        if(std::find(destinations.begin(),destinations.end(),destination)==destinations.end())
             throw std::invalid_argument("Choose a compatible tileset slot");
         auto& sheets=tilesetSheets(next,profile);
         if(!sheets[destination].empty()&&!replace)throw std::invalid_argument("Tileset replacement was not confirmed");

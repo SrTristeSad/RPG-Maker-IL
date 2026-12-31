@@ -5,6 +5,7 @@
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <tuple>
 
 #define CHECK(expr) do {if(!(expr)){std::cerr<<"Failed at line "<<__LINE__<<'\n';return 1;}}while(false)
 template<class F> bool rejects(F f){try{f();}catch(const std::exception&){return true;}return false;}
@@ -35,6 +36,21 @@ int main() {
     CHECK(doc.sheets[1].empty()&&doc.artCredits.size()==1);
     a=asset(il::ArtType::Tileset,384,768,"floor");a.slot="A5";
     CHECK(il::importArtAsset(doc,lib,a,header(384,768),il::ArtTarget::Tileset,il::a5SheetSlot)==il::a5SheetSlot);
+    // Autotile sheets use their exact format, never B-E or a different A slot.
+    for(const auto& spec:std::vector<std::tuple<std::string,int,int>>{
+            {"A1",il::a1SheetSlot,576},{"A2",il::a2SheetSlot,576},
+            {"A3",il::a3SheetSlot,384},{"A4",il::a4SheetSlot,720}}) {
+        auto [slot,index,height]=spec;
+        auto tile=asset(il::ArtType::Tileset,768,height,slot);tile.slot=slot;
+        CHECK(il::artTilesetDestinations(slot)==std::vector<int>{index});
+        CHECK(rejects([&]{il::importArtAsset(doc,lib,tile,header(768,height),il::ArtTarget::Tileset,0,true);}));
+        auto invalid=tile;invalid.height=48;
+        CHECK(rejects([&]{il::validateArtAsset(invalid,header(768,48));}));
+        CHECK(il::importArtAsset(doc,lib,tile,header(768,height),il::ArtTarget::Tileset,index)==index);
+        CHECK(doc.sheets[index]==header(768,height));
+        CHECK(rejects([&]{il::importArtAsset(doc,lib,tile,header(768,height),il::ArtTarget::Tileset,index);}));
+    }
+    CHECK(rejects([&]{il::artTilesetDestinations("A6");}));
     a=asset(il::ArtType::Character,144,192,"hero");
     CHECK(il::importArtAsset(doc,lib,a,header(144,192),il::ArtTarget::Player)==0);
     CHECK(rejects([&]{il::importArtAsset(doc,lib,a,header(144,192),il::ArtTarget::Actor,42);}));
@@ -56,6 +72,7 @@ int main() {
     CHECK(il::validArtPath("IL/subfolder/good.png"));
     auto reopened=il::decodeProject(il::encodeProject(doc));
     CHECK(reopened.artCredits==doc.artCredits&&reopened.pictures.size()==3&&reopened.characterPng==doc.characterPng);
+    CHECK(reopened.sheets[il::a1SheetSlot]==header(768,576)&&reopened.sheets[il::a4SheetSlot]==header(768,720));
     CHECK(reopened.database.system.iconset==2&&reopened.sheets[il::a5SheetSlot]==header(384,768));
     CHECK(rejects([&]{auto bad=doc;bad.artCredits.push_back(lib.credit);il::encodeProject(bad);}));
     // Synthetic on-disk manifest matching the delivered library format.
@@ -77,5 +94,15 @@ int main() {
     std::ofstream(folder/"IL"/"face.png",std::ios::binary|std::ios::app)<<"x";
     CHECK(rejects([&]{il::readArtAsset(libraries[0],libraries[0].assets[0]);}));
     write("IL/../face.png");CHECK(rejects([&]{il::loadArtLibrary(folder);}));
+    for(const auto& spec:std::vector<std::pair<std::string,int>>{{"A1",576},{"A2",576},{"A3",384},{"A4",720}}) {
+        std::ofstream(folder/"IL"/"ground.png",std::ios::binary)<<header(768,spec.second);
+        {
+            std::ofstream manifest(folder/"manifest.json",std::ios::binary);
+            manifest<<"{\"library_id\":\"test-pack\",\"name\":\"Test art\",\"author\":\"Test author\",\"license\":\"CC0-1.0\",\"original_archive_sha256\":\""<<std::string(64,'a')<<"\",\"assets\":[{\"type\":\"tileset\",\"slot\":\""<<spec.first<<"\",\"path\":\"IL/ground.png\",\"width\":768,\"height\":"<<spec.second<<",\"bytes\":33}]}";
+        }
+        const auto loaded=il::loadArtLibrary(folder);
+        CHECK(loaded.assets[0].slot==spec.first);
+        CHECK(il::readArtAsset(loaded,loaded.assets[0])==header(768,spec.second));
+    }
     std::cout<<"Art library tests passed\n";
 }

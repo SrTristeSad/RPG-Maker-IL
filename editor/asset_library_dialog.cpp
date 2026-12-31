@@ -116,8 +116,10 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile)
             auto option=[&](const QString& label,ArtTarget target,int id=0){destination->addItem(label);targets.emplace_back(target,id);};
             switch(a->type) {
             case ArtType::Tileset:
-                if(a->slot=="A5")option("A5 - static terrain",ArtTarget::Tileset,static_cast<int>(a5SheetSlot));
-                else for(int i=0;i<4;++i)option(QString("Tileset %1%2").arg(QChar(static_cast<char16_t>('B'+i))).arg(tilesetSheets(staged,profile)[i].empty()?" (empty)":" (occupied)"),ArtTarget::Tileset,i);
+                for(int i:artTilesetDestinations(a->slot)) {
+                    const auto label=i<4?QString(QChar(static_cast<char16_t>('B'+i))):display(a->slot);
+                    option(QString("Tileset %1%2").arg(label).arg(tilesetSheets(staged,profile)[i].empty()?" (empty)":" (occupied)"),ArtTarget::Tileset,i);
+                }
                 break;
             case ArtType::Character:
                 option("Player sprite",ArtTarget::Player);
@@ -138,7 +140,7 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile)
             const auto& a=lib->assets[i];const auto path=display(a.path);
             if(typeSelect->currentData().toInt()!=-1&&typeSelect->currentData().toInt()!=static_cast<int>(a.type))continue;
             if(!path.contains(query,Qt::CaseInsensitive))continue;
-            auto* item=new QListWidgetItem(typeName(a.type)+" | "+path,list);item->setData(Qt::UserRole,static_cast<int>(i));
+            auto* item=new QListWidgetItem(typeName(a.type)+(a.type==ArtType::Tileset?" "+display(a.slot):QString{})+" | "+path,list);item->setData(Qt::UserRole,static_cast<int>(i));
         }
         if(list->count())list->setCurrentRow(0);else updateSelection();
     };
