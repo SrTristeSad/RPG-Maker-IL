@@ -32,10 +32,10 @@ void validate(const ProjectDocument& doc,const SaveGame& save){
     const auto& map=grid(doc,save.position.map);
     if(!inBounds(map,save.position.cell)||!directionBit(save.facing))throw std::invalid_argument("Invalid saved player position");
     bool passable=false;for(auto dir:{Direction::Down,Direction::Left,Direction::Right,Direction::Up})
-        if(tilePassable(map,doc.properties,save.position.cell.x,save.position.cell.y,dir))passable=true;
+        if(tilePassable(map,mapProperties(doc,save.position.map),save.position.cell.x,save.position.cell.y,dir))passable=true;
     validateVehicleState(doc.vehicles,mapInfos(doc),save.vehicles,save.position);
     if(save.vehicles.aboard){
-        if(!vehicleTerrain(*save.vehicles.aboard,map,doc.properties,save.position.cell))throw std::invalid_argument("Saved vehicle terrain invalid");
+        if(!vehicleTerrain(*save.vehicles.aboard,map,mapProperties(doc,save.position.map),save.position.cell))throw std::invalid_argument("Saved vehicle terrain invalid");
     }else if(!passable)throw std::invalid_argument("Saved player tile blocked");
     if(save.party.actors.size()>maxPartySize || save.party.gold<0 || save.party.gold>maxStoredMoney)throw std::invalid_argument("Invalid saved party");
     std::set<RecordId> seen;
@@ -184,3 +184,4 @@ SaveGame readSave(const std::filesystem::path& path,const ProjectDocument& doc){
     if(!in)throw std::runtime_error("Cannot read save");return decodeSave(doc,text);
 }
 }
+

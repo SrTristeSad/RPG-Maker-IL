@@ -122,24 +122,28 @@ public:
             if(!document_)return;
             if(editDatabase(this,*document_,[this](QWidget* parent,il::TileProperties& properties){
                 return workspace_->editProperties(properties,parent);
-            })){dirty_=true;refresh();}
+            },il::mapTilesetId(*document_,selectedMap_))){dirty_=true;refresh();}
         });
         import_=resource->addAction("Import Tileset PNG...");
         connect(import_,&QAction::triggered,this,[this]{ importTileset(); });
+        tilesetProfiles_=resource->addAction("Tileset Profiles...");
+        connect(tilesetProfiles_,&QAction::triggered,this,[this]{editTilesetProfiles();});
         artLibraries_=resource->addAction("Art Libraries...");
         connect(artLibraries_,&QAction::triggered,this,[this]{
             if(!document_)return;
             try {
                 auto staged=*document_;
-                if(!il::editArtLibraries(this,staged))return;
-                auto images=MapWorkspace::decodeSheets(staged.sheets);
+                staged.map=histories_.at(il::initialMapId).grid();
+                for(auto& m:staged.maps)m.grid=histories_.at(m.id).grid();
+                if(!il::editArtLibraries(this,staged,il::mapTilesetId(staged,selectedMap_)))return;
+                auto images=MapWorkspace::decodeSheets(il::mapSheets(staged,selectedMap_));
                 *document_=std::move(staged);workspace_->setSheets(std::move(images));dirty_=true;refresh();
             }catch(const std::exception& e){showError("Art libraries",e);}
         });
         properties_=resource->addAction("Tileset Properties...");
         connect(properties_,&QAction::triggered,this,[this]{
             if (!document_) return;
-            try { if(workspace_->editProperties(document_->properties)) {dirty_=true;refresh();} }
+            try { if(workspace_->editProperties(il::mapProperties(*document_,selectedMap_))) {dirty_=true;refresh();} }
             catch(const std::exception& error) {showError("Tileset properties",error);}
         });
         auto* events=menuBar()->addMenu("&Events");
@@ -238,6 +242,11 @@ public:
             document_->properties.set(il::importedTileBase+1,il::blockAll|il::damageFlag);
             addMap("Interior",il::initialMapId,5,5,false);
             const auto interior=selectedMap_;
+            const auto innerTileset=il::createTilesetProfile(*document_,"Interior tiles");
+            il::tilesetSheets(*document_,innerTileset)[0]=makeSheet(48,48);
+            il::tilesetProperties(*document_,innerTileset).set(23,il::damageFlag);
+            il::assignMapTileset(*document_,interior,innerTileset);
+            selectMap(interior);
             if (!edits_->apply({{1,1,0,23}})) return false;
             selectMap(il::initialMapId);
             if (!edits_->canUndo() || edits_->grid().tile(1,1,3)!=il::importedTileBase+1) return false;
@@ -247,6 +256,7 @@ public:
             if(edits_->grid().tile(1,1,0)!=23 || edits_->canUndo()) return false;
             addMap("Copy",interior,6,6,true);
             const auto copy=selectedMap_;
+            if(il::mapTilesetId(*document_,copy)!=innerTileset)return false;
             if(edits_->grid().tile(1,1,0)!=23) return false;
             removeLeafMap(copy);
             if(selectedMap_!=interior) return false;
@@ -265,6 +275,7 @@ public:
             if(!designReloaded||designReloaded->hair!=3||designReloaded->clothes!=QColor("#357d86")||designReloaded->face!=1||designReloaded->eyeStyle!=2)return false;
             const auto* face=il::findPicture(document_->pictures,1);
             if(!face||face->png!=il::character::encodePortrait(*designReloaded,il::character::Expression::Happy))return false;
+            if(il::mapTilesetId(*document_,interior)!=innerTileset||il::mapTilesetId(*document_,il::initialMapId)!=0||il::mapProperties(*document_,interior).flags(23)!=il::damageFlag||document_->mapTilesets.count(copy))return false;
             if(document_->maps.size()!=1 || document_->maps[0].id!=interior || document_->maps[0].parent!=il::initialMapId || document_->maps[0].grid.width()!=6 || document_->maps[0].grid.tile(1,1,0)!=23 || document_->nextMapId!=copy+1) return false;
             if (dirty_ || document_->project.title != "Smoke test" ||
                 document_->map.tile(1,1,3)!=il::importedTileBase+1 || document_->sheets[0].empty() || document_->sheets[il::a2SheetSlot].empty() || document_->map.tile(3,3,0)!=il::a2TileBase || document_->sheets[il::a1SheetSlot].empty() || document_->map.tile(7,3,0)!=il::a1TileBase || document_->map.tile(10,2,0)!=il::a3TileBase || document_->map.tile(11,2,0)!=il::a4TileBase || document_->map.tile(12,2,0)!=il::a5TileBase || document_->sheets[il::a5SheetSlot].empty() || document_->map.region(0,0)!=255 || document_->map.shadowOverride(0,0)!=3 || document_->properties.flags(il::importedTileBase+1)!=(il::blockAll|il::damageFlag)) return false;
@@ -294,7 +305,7 @@ private:
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
     QAction *startPosition_=nullptr,*character_=nullptr,*generator_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr,*vehicles_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
-    QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr, *artLibraries_ = nullptr;
+    QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr, *artLibraries_ = nullptr, *tilesetProfiles_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
 
     void refresh() {
@@ -304,6 +315,7 @@ private:
         close_->setEnabled(open);
         import_->setEnabled(open);
         artLibraries_->setEnabled(open);
+        tilesetProfiles_->setEnabled(open);
         properties_->setEnabled(open);
         database_->setEnabled(open);
         events_->setEnabled(open);
@@ -328,7 +340,7 @@ private:
         setWindowTitle(title + QStringLiteral("[*] - RPG Maker IL"));
         setWindowModified(dirty_);
         if (open) {
-            statusBar()->showMessage(path_.isEmpty() ? QStringLiteral("Unsaved project") : path_);
+            statusBar()->showMessage((path_.isEmpty()?QStringLiteral("Unsaved project"):path_)+QStringLiteral(" | Tileset: ")+fromUtf8(il::tilesetName(*document_,il::mapTilesetId(*document_,selectedMap_))));
         } else {
             statusBar()->showMessage(QStringLiteral("Foundation build"));
         }
@@ -351,12 +363,13 @@ private:
     }
     void selectMap(il::MapId id) {
         const auto it=histories_.find(id);
-        if(it==histories_.end()) return;
-        selectedMap_=id;
-        edits_=&it->second;
-        workspace_->setEditor(edits_);
-        workspace_->selectMapItem(id);
-        refresh();
+        if(it==histories_.end()||!document_) return;
+        try {
+            auto images=MapWorkspace::decodeSheets(il::mapSheets(*document_,id));
+            selectedMap_=id;edits_=&it->second;
+            workspace_->setEditor(edits_);workspace_->setSheets(std::move(images));
+            workspace_->selectMapItem(id);refresh();
+        }catch(const std::exception& e){workspace_->selectMapItem(selectedMap_);showError("Cannot select map",e);}
     }
     void createDocument(const QString& title) {
         const auto bytes = title.toUtf8();
@@ -364,7 +377,7 @@ private:
         auto error = il::validate(p);
         if (!error.empty()) throw std::invalid_argument(error);
         il::ProjectDocument next{p,il::MapGrid(p.width,p.height)};
-        auto images=MapWorkspace::decodeSheets(next.sheets);
+        auto images=MapWorkspace::decodeSheets(il::mapSheets(next,il::initialMapId));
         adoptDocument(std::move(next));
         workspace_->setSheets(std::move(images));
         path_.clear();
@@ -374,7 +387,9 @@ private:
 
     void readDocument(const QString& path) {
         auto next = il::loadProject(nativePath(path));
-        auto images=MapWorkspace::decodeSheets(next.sheets);
+        MapWorkspace::decodeSheets(next.sheets);
+        for(const auto& p:next.tilesetProfiles)MapWorkspace::decodeSheets(p.sheets);
+        auto images=MapWorkspace::decodeSheets(il::mapSheets(next,il::initialMapId));
         adoptDocument(std::move(next));
         workspace_->setSheets(std::move(images));
         path_=path;
@@ -442,8 +457,14 @@ private:
         auto grid=duplicate?il::resizeMap(edits_->grid(),width,height):il::MapGrid(width,height);
         auto record=il::MapRecord{id,parent,name,grid};
         histories_.emplace(id,il::MapEdit(grid));
-        try {document_->maps.push_back(std::move(record));}
-        catch(...) {histories_.erase(id);throw;}
+        const auto inherited=il::mapTilesetId(*document_,selectedMap_);
+        try {
+            document_->maps.push_back(std::move(record));
+            il::assignMapTileset(*document_,id,inherited);
+        }catch(...) {
+            if(!document_->maps.empty()&&document_->maps.back().id==id)document_->maps.pop_back();
+            document_->mapTilesets.erase(id);histories_.erase(id);throw;
+        }
         document_->nextMapId=id+1;
         dirty_=true;
         selectedMap_=id;
@@ -502,7 +523,7 @@ private:
         const auto parent=it->parent;
         workspace_->setEditor(nullptr);
         document_->encounters.erase(std::remove_if(document_->encounters.begin(),document_->encounters.end(),[&](const auto& t){return t.map==id;}),document_->encounters.end());
-        document_->maps.erase(it);histories_.erase(id);
+        document_->mapTilesets.erase(id);document_->maps.erase(it);histories_.erase(id);
         dirty_=true;
         selectedMap_=parent?parent:il::initialMapId;
         rebuildMapTree();
@@ -559,6 +580,85 @@ private:
         catch (const std::exception& error) { showError(QStringLiteral("Open failed"),error); }
     }
 
+    void editTilesetProfiles() {
+        if(!document_)return;
+        try {
+            auto staged=*document_;
+            const auto currentMap=selectedMap_;
+            QDialog dialog(this);dialog.setWindowTitle("Tileset Profiles");dialog.resize(560,420);
+            auto* layout=new QVBoxLayout(&dialog);
+            auto* info=new QLabel(&dialog);info->setTextFormat(Qt::PlainText);info->setWordWrap(true);layout->addWidget(info);
+            auto* list=new QListWidget(&dialog);layout->addWidget(list,1);
+            auto* actions=new QHBoxLayout();
+            auto* create=new QPushButton("New empty");auto* duplicate=new QPushButton("Duplicate");
+            auto* rename=new QPushButton("Rename");auto* remove=new QPushButton("Delete");
+            for(auto* b:{create,duplicate,rename,remove})actions->addWidget(b);layout->addLayout(actions);
+            auto* assign=new QPushButton("Assign selected profile to current map",&dialog);layout->addWidget(assign);
+            auto* note=new QLabel("Each profile has its own sheets and tile properties. Assigning a different profile preserves map tile IDs, but may change graphics and passage.",&dialog);
+            note->setWordWrap(true);layout->addWidget(note);
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);layout->addWidget(buttons);
+            buttons->button(QDialogButtonBox::Ok)->setText("Apply changes");buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+            bool changed=false;
+            auto selected=[&]()->il::TilesetId{
+                auto* item=list->currentItem();return item?static_cast<il::TilesetId>(item->data(Qt::UserRole).toUInt()):il::defaultTilesetId;
+            };
+            auto rebuild=[&](il::TilesetId focus){
+                list->clear();
+                const auto active=il::mapTilesetId(staged,currentMap);
+                info->setText(QString("Map %1 — assigned: %2").arg(currentMap).arg(fromUtf8(il::tilesetName(staged,active))));
+                auto add=[&](il::TilesetId id,const std::string& name){
+                    std::size_t count=0;
+                    for(const auto& m:il::mapInfos(staged))if(il::mapTilesetId(staged,m.id)==id)++count;
+                    auto* item=new QListWidgetItem(QString("%1: %2 (%3 maps)%4").arg(id).arg(fromUtf8(name)).arg(static_cast<int>(count)).arg(id==active?" [assigned]":""),list);
+                    item->setData(Qt::UserRole,static_cast<quint32>(id));if(id==focus)list->setCurrentItem(item);
+                };
+                add(il::defaultTilesetId,"Default");
+                for(const auto& p:staged.tilesetProfiles)add(p.id,p.name);
+                if(!list->currentItem())list->setCurrentRow(0);
+            };
+            auto edit=[&](auto operation){
+                try{
+                    const auto focus=operation();il::validateMapTilesets(staged);
+                    changed=true;buttons->button(QDialogButtonBox::Ok)->setEnabled(true);rebuild(focus);
+                }catch(const std::exception& e){QMessageBox::warning(&dialog,"Tileset Profiles",QString::fromUtf8(e.what()));}
+            };
+            auto nameFor=[&](const QString& initial)->std::optional<std::string>{
+                bool ok=false;const auto choice=QInputDialog::getText(&dialog,"Profile name","Name",QLineEdit::Normal,initial,&ok).trimmed();
+                if(!ok||choice.isEmpty())return {};return choice.toUtf8().toStdString();
+            };
+            connect(create,&QPushButton::clicked,&dialog,[&]{
+                if(auto name=nameFor("New tileset"))edit([&]{return il::createTilesetProfile(staged,*name);});
+            });
+            connect(duplicate,&QPushButton::clicked,&dialog,[&]{
+                const auto id=selected();if(auto name=nameFor(fromUtf8(il::tilesetName(staged,id))+" Copy"))
+                    edit([&]{return il::createTilesetProfile(staged,*name,true,id);});
+            });
+            connect(rename,&QPushButton::clicked,&dialog,[&]{
+                const auto id=selected();if(!id)return;if(auto name=nameFor(fromUtf8(il::tilesetName(staged,id))))
+                    edit([&]{il::renameTilesetProfile(staged,id,*name);return id;});
+            });
+            connect(remove,&QPushButton::clicked,&dialog,[&]{
+                const auto id=selected();if(!id)return;
+                if(QMessageBox::question(&dialog,"Delete profile","Delete this unused profile and its sheets?",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                edit([&]{il::removeTilesetProfile(staged,id);return il::mapTilesetId(staged,currentMap);});
+            });
+            connect(assign,&QPushButton::clicked,&dialog,[&]{
+                const auto id=selected();if(id==il::mapTilesetId(staged,currentMap))return;
+                if(QMessageBox::question(&dialog,"Assign profile","The map's tile IDs stay unchanged. Graphics and collisions may change. Continue?",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                edit([&]{il::assignMapTileset(staged,currentMap,id);return id;});
+            });
+            connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            rebuild(il::mapTilesetId(staged,currentMap));
+            if(dialog.exec()!=QDialog::Accepted||!changed)return;
+            auto images=MapWorkspace::decodeSheets(il::mapSheets(staged,currentMap));
+            auto snapshot=staged;snapshot.map=histories_.at(il::initialMapId).grid();
+            for(auto& m:snapshot.maps)m.grid=histories_.at(m.id).grid();
+            il::encodeProject(snapshot);
+            *document_=std::move(snapshot);workspace_->setSheets(std::move(images));dirty_=true;refresh();
+        }catch(const std::exception& e){showError("Tileset Profiles",e);}
+    }
+
     void importTileset() {
         if (!document_) return;
         bool ok=false;
@@ -576,14 +676,19 @@ private:
             const auto bytes=file.read(static_cast<qint64>(il::maxTilesetBytes)+1);
             if (bytes.isEmpty() || file.error()!=QFileDevice::NoError || !file.atEnd())
                 throw std::runtime_error("Cannot read complete PNG");
-            auto next=document_->sheets;
+            const auto profile=il::mapTilesetId(*document_,selectedMap_);
+            auto staged=*document_;
+            staged.map=histories_.at(il::initialMapId).grid();
+            for(auto& m:staged.maps)m.grid=histories_.at(m.id).grid();
+            auto& next=il::tilesetSheets(staged,profile);
             next[slot]=std::string(bytes.constData(),static_cast<std::size_t>(bytes.size()));
+            il::encodeProject(staged);
             auto images=MapWorkspace::decodeSheets(next);
-            if (!document_->sheets[slot].empty() &&
+            if (!il::tilesetSheets(*document_,profile)[slot].empty() &&
                 QMessageBox::question(this,"Replace tileset",
                     "Existing tiles using this sheet will use the replacement image. Continue?",
                     QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
-            document_->sheets=std::move(next);
+            il::tilesetSheets(*document_,profile)=std::move(next);
             workspace_->setSheets(std::move(images));
             dirty_=true;
             refresh();
@@ -807,7 +912,7 @@ private:
         x->setRange(0,edits_->grid().width()-1);y->setRange(0,edits_->grid().height()-1);
         if(document_->playerStart && document_->playerStart->map==selectedMap_) {
             x->setValue(document_->playerStart->cell.x);y->setValue(document_->playerStart->cell.y);
-        } else if(auto spawn=il::findSpawn(edits_->grid(),document_->properties)) {x->setValue(spawn->x);y->setValue(spawn->y);}
+        } else if(auto spawn=il::findSpawn(edits_->grid(),il::mapProperties(*document_,selectedMap_))) {x->setValue(spawn->x);y->setValue(spawn->y);}
         form->addRow("Map",new QLabel(QString::number(selectedMap_)));
         form->addRow("X",x);form->addRow("Y",y);
         auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
@@ -817,7 +922,7 @@ private:
         if(dialog.exec()!=QDialog::Accepted)return;
         bool passable=false;
         for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
-            if(il::tilePassable(edits_->grid(),document_->properties,x->value(),y->value(),dir))passable=true;
+            if(il::tilePassable(edits_->grid(),il::mapProperties(*document_,selectedMap_),x->value(),y->value(),dir))passable=true;
         if(!passable){QMessageBox::warning(this,"Player Start","Choose a passable tile.");return;}
         document_->playerStart=il::PlayerStart{selectedMap_,{x->value(),y->value()}};
         dirty_=true;refresh();
@@ -848,7 +953,7 @@ private:
             const auto& map=histories_.at(start.map).grid();
             bool passable=false;
             for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
-                if(il::tilePassable(map,document_->properties,start.cell.x,start.cell.y,dir))passable=true;
+                if(il::tilePassable(map,il::mapProperties(*document_,start.map),start.cell.x,start.cell.y,dir))passable=true;
             if(!passable){QMessageBox::warning(this,"Player Start","The configured start is no longer passable.");return;}
         }
         if(!saveProject(false))return;

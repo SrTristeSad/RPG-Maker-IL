@@ -1,4 +1,5 @@
 #pragma once
+#include "map_tilesets.hpp"
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -44,5 +45,5 @@ std::string readArtAsset(const ArtLibrary&,const ArtAsset&);
 // Transactional import. For Tileset destination is the existing slot index; for Actor it is an actor ID.
 // Returns the imported slot/record ID (0 for the player); full image decoding is an editor responsibility.
 int importArtAsset(ProjectDocument&,const ArtLibrary&,const ArtAsset&,std::string png,
-                   ArtTarget,int destination=0,bool replace=false);
+                   ArtTarget,int destination=0,bool replace=false,TilesetId profile=defaultTilesetId);
 }
