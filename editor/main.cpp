@@ -4,6 +4,7 @@
 #include "event_dialog.hpp"
 #include "database_dialog.hpp"
 #include "character_generator.hpp"
+#include "asset_library_dialog.hpp"
 #include <QApplication>
 #include <QMainWindow>
 #include <QMenuBar>
@@ -125,6 +126,16 @@ public:
         });
         import_=resource->addAction("Import Tileset PNG...");
         connect(import_,&QAction::triggered,this,[this]{ importTileset(); });
+        artLibraries_=resource->addAction("Art Libraries...");
+        connect(artLibraries_,&QAction::triggered,this,[this]{
+            if(!document_)return;
+            try {
+                auto staged=*document_;
+                if(!il::editArtLibraries(this,staged))return;
+                auto images=MapWorkspace::decodeSheets(staged.sheets);
+                *document_=std::move(staged);workspace_->setSheets(std::move(images));dirty_=true;refresh();
+            }catch(const std::exception& e){showError("Art libraries",e);}
+        });
         properties_=resource->addAction("Tileset Properties...");
         connect(properties_,&QAction::triggered,this,[this]{
             if (!document_) return;
@@ -283,7 +294,7 @@ private:
     QAction *events_=nullptr,*commonEvents_=nullptr,*database_=nullptr;
     QAction *startPosition_=nullptr,*character_=nullptr,*generator_=nullptr,*party_=nullptr,*encounters_=nullptr,*audio_=nullptr,*pictures_=nullptr,*vehicles_=nullptr;
     QAction *mapNew_=nullptr,*mapEdit_=nullptr,*mapCopy_=nullptr,*mapDelete_=nullptr;
-    QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr;
+    QAction *undo_ = nullptr, *redo_ = nullptr, *import_ = nullptr, *properties_ = nullptr, *artLibraries_ = nullptr;
     QAction *save_ = nullptr, *saveAs_ = nullptr, *close_ = nullptr;
 
     void refresh() {
@@ -292,6 +303,7 @@ private:
         saveAs_->setEnabled(open);
         close_->setEnabled(open);
         import_->setEnabled(open);
+        artLibraries_->setEnabled(open);
         properties_->setEnabled(open);
         database_->setEnabled(open);
         events_->setEnabled(open);
@@ -863,3 +875,4 @@ int main(int argc,char** argv) {
     }
     return app.exec();
 }
+
