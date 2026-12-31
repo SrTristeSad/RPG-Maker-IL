@@ -613,8 +613,11 @@ int main(int argc,char** argv){
         if(!testLua())return 1;
         if(argc>1 && (std::string_view(argv[1])=="--self-test" || std::string_view(argv[1])=="--smoke-test") && !il::testLuaScripts())return 1;
         if(argc>1 && std::string_view(argv[1])=="--self-test") return 0;
-        const bool smoke=argc>1 && std::string_view(argv[1])=="--smoke-test";
-        auto document=smoke || argc==1?sampleProject():il::loadProject(std::filesystem::u8path(argv[1]));
+        const bool sampleSmoke=argc>1 && std::string_view(argv[1])=="--smoke-test";
+        const bool projectSmoke=argc>1 && std::string_view(argv[1])=="--smoke-project";
+        if(projectSmoke && argc!=3)throw std::invalid_argument("--smoke-project requires a project path");
+        const bool smoke=sampleSmoke||projectSmoke;
+        auto document=sampleSmoke || argc==1?sampleProject():il::loadProject(std::filesystem::u8path(argv[projectSmoke?2:1]));
         il::MapId mapId=document.playerStart?document.playerStart->map:il::initialMapId;
         if(!smoke && argc>2){
             std::size_t consumed=0;
@@ -668,7 +671,7 @@ int main(int argc,char** argv){
         il::EventSequence sequence(nullptr,&document.commonEvents,il::runLuaScript);
         il::ParallelEvents parallel(sequence.state,&document.commonEvents);
         il::NpcRoutes routes;
-        if(smoke){
+        if(sampleSmoke){
             if(!player || !player->step(*map,il::mapProperties(document,mapId),il::Direction::Right))return 5;
             player->update(1.0f);
             if(player->cell().x!=1 || player->moving())return 6;
@@ -691,7 +694,7 @@ int main(int argc,char** argv){
             loadMapTextures(target.map);
             mapId=target.map;map=destination;player.emplace(target.cell);
         };
-        if(smoke){
+        if(sampleSmoke){
             sequence.dismissMessage();
             if(!sequence.state.switches[1])return 11;
             const auto* door=il::eventAt(document.events,mapId,{1,1});
@@ -735,7 +738,7 @@ int main(int argc,char** argv){
         BattleGraphics battleGraphics;battleGraphics.init(renderer.get(),document.database);BattlePopups battlePopups;
         BattleMenu battleMenu=BattleMenu::Attack;std::size_t selection=0;
         std::uint32_t battleSeed=1;
-        if(smoke){
+        if(sampleSmoke){
             battle.emplace(document.database,party,1);
             renderBattle(renderer.get(),*battle,party,document.database,BattleMenu::Attack,0,nullptr,SDL_GetTicks(),&battleGraphics,&battlePopups);
             if(!battle->act(il::BattleAction::Attack,0) || battle->result()!=il::BattleResult::Victory || party.gold!=5)return 12;
@@ -848,7 +851,22 @@ int main(int argc,char** argv){
             }
             return slots;
         };
-        if(smoke){
+        if(projectSmoke){
+            front.show(Screen::Title);renderFront(renderer.get(),front,document,{});
+            newGame();
+            for(const auto& info:il::mapInfos(document)){
+                loadMapTextures(info.id);mapId=info.id;map=findMap(info.id);
+                const auto spawn=il::findSpawn(*map,il::mapProperties(document,mapId));
+                if(!spawn)throw std::runtime_error("Example map has no passable spawn");
+                player.emplace(*spawn);followers.reset();renderMap(0);renderMap(1);
+            }
+            if(!party.actors.empty()&&!document.database.troops.empty()){
+                battle.emplace(document.database,party,document.database.troops.front().id);
+                renderBattle(renderer.get(),*battle,party,document.database,BattleMenu::Attack,0,nullptr,SDL_GetTicks(),&battleGraphics,&battlePopups);
+            }
+            return 0;
+        }
+        if(sampleSmoke){
             front.show(Screen::Title);renderFront(renderer.get(),front,document,{});
             front.show(Screen::Continue);renderFront(renderer.get(),front,document,{});
             front.show(Screen::Options);renderFront(renderer.get(),front,document,{});

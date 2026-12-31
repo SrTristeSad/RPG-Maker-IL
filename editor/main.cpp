@@ -78,6 +78,13 @@ public:
         auto* open = file->addAction("&Open Project...");
         open->setShortcut(QKeySequence::Open);
         connect(open,&QAction::triggered,this,[this]{ openProject(); });
+        auto* example = file->addAction("Open Alpha Example...");
+        example->setEnabled(QFileInfo::exists(alphaExamplePath()));
+        connect(example,&QAction::triggered,this,[this]{
+            if(!confirmDiscard())return;
+            try {openAlphaExample();}
+            catch(const std::exception& error){showError("Open example failed",error);}
+        });
         close_ = file->addAction("&Close Project");
         connect(close_,&QAction::triggered,this,[this]{
             if (confirmDiscard()) { workspace_->setEditor(nullptr); workspace_->setSheets({}); edits_=nullptr; histories_.clear(); document_.reset(); workspace_->setMapTree({},0); path_.clear(); dirty_=false; refresh(); }
@@ -306,6 +313,24 @@ public:
                 return document_ && path_ == target && document_->map.tile(1,1,3)==il::importedTileBase+1 && !document_->sheets[0].empty();
             }
         } catch (const std::exception&) { return false; }
+    }
+
+    bool alphaExampleSmokeTest() {
+        try {
+            QTemporaryDir temp;
+            if(!temp.isValid())return false;
+            openAlphaExample();
+            if(!document_||!path_.isEmpty()||!dirty_||document_->maps.size()!=2)return false;
+            const auto credits=document_->artCredits;
+            for(const auto& map:il::mapInfos(*document_)){
+                selectMap(map.id);
+                if(selectedMap_!=map.id)return false;
+            }
+            const auto copy=QDir(temp.path()).filePath("alpha-copy.ilproject");
+            writeDocument(copy);
+            readDocument(copy);
+            return document_->artCredits==credits&&document_->maps.size()==2&&document_->events.size()==10;
+        }catch(const std::exception&){return false;}
     }
 
 protected:
@@ -593,6 +618,17 @@ private:
         catch (const std::exception& error) { showError(QStringLiteral("New project failed"),error); }
     }
 
+    static QString alphaExamplePath() {
+        return QDir(QCoreApplication::applicationDirPath()).filePath("examples/vale-das-aguas.ilproject");
+    }
+    void openAlphaExample() {
+        readDocument(alphaExamplePath());
+        // The bundled template is read-only in normal use: edits and F12
+        // require saving a separate copy, protecting the original example.
+        path_.clear();
+        dirty_=true;
+        refresh();
+    }
     void openProject() {
         const auto target=QFileDialog::getOpenFileName(this,QStringLiteral("Open Project"),
             path_,QStringLiteral("RPG Maker IL Project (*.ilproject)"));
@@ -1006,7 +1042,9 @@ int main(int argc,char** argv) {
     QCoreApplication::setApplicationVersion("0.0.1");
     EditorWindow window;
     window.show();
-    if (app.arguments().contains("--smoke-test")) {
+    if (app.arguments().contains("--smoke-example")) {
+        QTimer::singleShot(0,&app,[&app,&window]{ app.exit(window.alphaExampleSmokeTest() ? 0 : 1); });
+    } else if (app.arguments().contains("--smoke-test")) {
         QTimer::singleShot(0,&app,[&app,&window]{ app.exit(window.smokeTest() ? 0 : 1); });
     }
     return app.exec();
