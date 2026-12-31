@@ -3,6 +3,7 @@
 #include <SDL3_image/SDL_image.h>
 #include <lua.hpp>
 #include "project_io.hpp"
+#include "game_export.hpp"
 #include "autotile.hpp"
 #include "map_edit.hpp"
 #include "player.hpp"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -615,9 +617,29 @@ int main(int argc,char** argv){
         if(argc>1 && std::string_view(argv[1])=="--self-test") return 0;
         const bool sampleSmoke=argc>1 && std::string_view(argv[1])=="--smoke-test";
         const bool projectSmoke=argc>1 && std::string_view(argv[1])=="--smoke-project";
+        const bool exportSmoke=argc>1 && std::string_view(argv[1])=="--smoke-export";
         if(projectSmoke && argc!=3)throw std::invalid_argument("--smoke-project requires a project path");
-        const bool smoke=sampleSmoke||projectSmoke;
-        auto document=sampleSmoke || argc==1?sampleProject():il::loadProject(std::filesystem::u8path(argv[projectSmoke?2:1]));
+        if(exportSmoke && argc!=2)throw std::invalid_argument("--smoke-export accepts no project path");
+        const bool smoke=sampleSmoke||projectSmoke||exportSmoke;
+        std::filesystem::path projectPath;
+        bool bundled=false;
+        if(argc==1 || exportSmoke){
+            const char* base=SDL_GetBasePath();
+            if(!base)throw std::runtime_error("Cannot locate the game executable directory");
+            const auto folder=std::filesystem::u8path(base);
+            const auto candidate=folder/il::exportedProject;
+            // The marker prevents damaged exported games from silently
+            // falling back to the built-in diagnostic map.
+            auto executable=std::filesystem::u8path(argv[0]).filename().u8string();
+            std::transform(executable.begin(),executable.end(),executable.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+            bundled=exportSmoke||executable=="game.exe"||std::filesystem::exists(candidate)||
+                    std::filesystem::exists(folder/il::exportedTemplateMarker);
+            if(bundled)projectPath=candidate;
+        }else if(!sampleSmoke){
+            projectPath=std::filesystem::absolute(std::filesystem::u8path(argv[projectSmoke?2:1]));
+        }
+        const bool hasProject=!projectPath.empty();
+        auto document=hasProject?il::loadProject(projectPath):sampleProject();
         il::MapId mapId=document.playerStart?document.playerStart->map:il::initialMapId;
         if(!smoke && argc>2){
             std::size_t consumed=0;
@@ -745,7 +767,11 @@ int main(int argc,char** argv){
             battle.reset();battlePopups.clear();battleGraphics.clearMotions();
         }
         FieldMenu field;ShopMenu shop;bool shopOpen=false;
-        const auto savePath=[&](std::size_t slot){auto path=std::filesystem::u8path(argv[1]);path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;};
+        const auto savePath=[&](std::size_t slot){
+            if(!hasProject)throw std::logic_error("No project file for save slots");
+            if(bundled)return il::exportedSavePath(projectPath.parent_path(),slot);
+            auto path=projectPath;path+=std::filesystem::path(".save"+std::to_string(slot+1)+".json");return path;
+        };
         std::map<il::VehicleKind,TexturePtr> vehicleTextures;
         for(const auto& v:document.vehicles)if(!v.png.empty())vehicleTextures.emplace(v.kind,loadCharacter(renderer.get(),v.png));
         il::Followers followers;followers.setVisible(document.database.system.showFollowers);
@@ -805,7 +831,7 @@ int main(int argc,char** argv){
             audio.play(channel,c.index,c.value);
         };
         // F12 editor launch supplies a map ID and bypasses the title for fast testing.
-        if(smoke || argc!=2)front.show(Screen::Play);
+        if(smoke || !hasProject || (!bundled && argc>2))front.show(Screen::Play);
         auto loadSlot=[&](std::size_t slot){
             auto loaded=il::readSave(savePath(slot),document);
             const auto* destination=findMap(loaded.position.map);
@@ -846,12 +872,15 @@ int main(int argc,char** argv){
         };
         const auto slotsAvailable=[&]{
             std::array<bool,3> slots{};
-            if(argc>=2 && !smoke)for(std::size_t i=0;i<slots.size();++i){
+            if(hasProject && !smoke)for(std::size_t i=0;i<slots.size();++i){
                 std::error_code error;slots[i]=std::filesystem::is_regular_file(savePath(i),error);
             }
             return slots;
         };
-        if(projectSmoke){
+        if(projectSmoke||exportSmoke){
+            if(exportSmoke&&(!hasProject||!bundled||savePath(0)!=projectPath.parent_path()/"saves"/"slot1.json"||
+                             !std::filesystem::is_directory(savePath(0).parent_path())))
+                throw std::runtime_error("Export is missing its save directory");
             front.show(Screen::Title);renderFront(renderer.get(),front,document,{});
             newGame();
             for(const auto& info:il::mapInfos(document)){
@@ -896,7 +925,7 @@ int main(int argc,char** argv){
                     switch(event.key.key){
                         case SDLK_1:choice=0;break;case SDLK_2:choice=1;break;
                         case SDLK_3:choice=2;break;case SDLK_4:choice=3;break;case SDLK_5:choice=4;break;case SDLK_6:choice=5;break;
-                        case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=true;break;case SDLK_G:guard=true;break;case SDLK_F:flee=true;break;case SDLK_A:menuMode=0;break;case SDLK_S:menuMode=1;shopSell=true;break;case SDLK_B:shopBuy=true;break;case SDLK_I:menuMode=2;break;
+                        case SDLK_7:choice=6;break;case SDLK_8:choice=7;break;case SDLK_F8:battleTest=!bundled;break;case SDLK_G:guard=true;break;case SDLK_F:flee=true;break;case SDLK_A:menuMode=0;break;case SDLK_S:menuMode=1;shopSell=true;break;case SDLK_B:shopBuy=true;break;case SDLK_I:menuMode=2;break;
                         case SDLK_UP:menuMove=-1;break;case SDLK_DOWN:menuMove=1;break;
                         case SDLK_LEFT:fieldMove=-1;break;case SDLK_RIGHT:fieldMove=1;break;
                         case SDLK_TAB:toggleField=true;break;
@@ -1005,13 +1034,14 @@ int main(int argc,char** argv){
                 if(field.mode==FieldMode::Save || field.mode==FieldMode::Load){
                     if(menuMove){field.selection=static_cast<std::size_t>(std::clamp(static_cast<int>(field.selection)+menuMove,0,2));field.confirm=false;field.notice.clear();}
                     if(action){
-                        if(argc<2 || smoke)field.notice="Save slots require a project file.";
+                        if(!hasProject || smoke)field.notice="Save slots require a project file.";
                         else if(!field.confirm){field.confirm=true;field.notice=field.mode==FieldMode::Save?"Enter again to save / overwrite.":"Enter again to replace current progress.";}
                         else{
                             field.confirm=false;
                             try{
                                 const auto path=savePath(field.selection);
                                 if(field.mode==FieldMode::Save){
+                                    if(bundled)std::filesystem::create_directories(path.parent_path());
                                     il::writeSave(path,document,il::captureGame(document,*player,mapId,party,sequence.state,&vehicles.state()));
                                     field.notice="Game saved.";
                                 }else{

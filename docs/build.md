@@ -21,3 +21,9 @@ ctest --test-dir build-core --output-on-failure
 Project creation, opening and saving are connected to the editor File menu. The editor smoke test exercises a temporary project's save/load round trip and failure handling. The initial graphical map workspace is connected to the core and uses placeholder tiles; see map-workspace.md. Lua game API and MZ equivalence are not implemented.
 
 The runtime now requires SDL3_image with its PNG feature (included in vcpkg.json). Windows staging already copies dependency DLLs and notices. The runtime smoke test decodes a generated PNG and renders a diagnostic map with movement.
+
+
+The staged Windows build also includes a separate runtime-only export template.
+See [Standalone Windows game export](game-export.md). Use a fresh staging destination
+when rebuilding the template. CI exports and smoke-tests the example as a separate
+`Vale-das-Aguas-Windows-x64-test` artifact.

@@ -48,6 +48,45 @@ jobs:
           if ($editor.ExitCode -ne 0) { throw "Editor smoke test failed: $($editor.ExitCode)" }
           $example = Start-Process -FilePath "$PWD/dist/RPG-Maker-IL/il_editor.exe" -ArgumentList "--smoke-example" -Wait -PassThru
           if ($example.ExitCode -ne 0) { throw "Editor alpha example smoke failed: $($example.ExitCode)" }
+      - name: Export and smoke test standalone game
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $game = Join-Path $PWD "dist/Vale das Aguas"
+          $editorPath = Join-Path $PWD "dist/RPG-Maker-IL/il_editor.exe"
+          $arguments = @("--smoke-export-example", ('"' + $game + '"'))
+          $process = Start-Process -FilePath $editorPath -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Editor game export failed: $($process.ExitCode)" }
+          foreach ($file in @("Game.exe", "game.ilproject", "template-version.txt", "licenses/art/ART-CREDITS.txt", "licenses/DEPENDENCIES.md", "saves")) {
+            if (!(Test-Path (Join-Path $game $file))) { throw "Export missing $file" }
+          }
+          if ((Test-Path (Join-Path $game "il_editor.exe")) -or (Test-Path (Join-Path $game "examples"))) {
+            throw "Editor content leaked into game export"
+          }
+          # Resolve game data from the executable directory, NOT the working directory.
+          $gameExe = Join-Path $game "Game.exe"
+          $oldPath = $env:PATH
+          $oldQtPluginPath = $env:QT_PLUGIN_PATH
+          $oldQtPlatformPluginPath = $env:QT_QPA_PLATFORM_PLUGIN_PATH
+          Push-Location $env:RUNNER_TEMP
+          try {
+            # Do not accidentally load DLLs or plugins from the CI build kit.
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:QT_QPA_PLATFORM_PLUGIN_PATH -ErrorAction SilentlyContinue
+            & $gameExe --smoke-export
+            if ($LASTEXITCODE -ne 0) { throw "Standalone game smoke failed: $LASTEXITCODE" }
+          } finally {
+            $env:PATH = $oldPath
+            $env:QT_PLUGIN_PATH = $oldQtPluginPath
+            $env:QT_QPA_PLATFORM_PLUGIN_PATH = $oldQtPlatformPluginPath
+            Pop-Location
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vale-das-Aguas-Windows-x64-test
+          path: dist/Vale das Aguas/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: RPG-Maker-IL-Windows-x64-test

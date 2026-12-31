@@ -10,3 +10,5 @@ Estado: v0.01 em desenvolvimento. Windows x64 e a plataforma inicial. A equivale
 ## Alpha example
 
 The editable [Vale das Águas](examples/README.md) project ships with the Windows test bundle. Open it through **File > Open Alpha Example...**, save a copy and press F12 to play.
+
+The Windows test bundle now includes **File > Export Windows Game...**. See the [standalone export guide](docs/game-export.md).
