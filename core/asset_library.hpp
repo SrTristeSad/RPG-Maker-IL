@@ -37,6 +37,8 @@ struct ArtLibrary {
 };
 enum class ArtTarget { Tileset,Player,Actor,Picture,Iconset,Windowskin,Enemy,Animation };
 void validateArtCredits(const std::vector<ArtCredit>& credits);
+// B-E accepts any of slots 0–3; A1–A5 accept exactly their named slot.
+std::vector<int> artTilesetDestinations(std::string_view slot);
 void validateArtAsset(const ArtAsset&,std::string_view png);
 bool validArtPath(std::string_view path);
 ArtLibrary loadArtLibrary(const std::filesystem::path& folder);
