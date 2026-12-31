@@ -47,8 +47,8 @@ std::array<FloorQuarter,4> floorQuarters(std::uint8_t mask) noexcept {
 bool isA2Tile(TileId id) noexcept {return id>=a2TileBase && id<a2TileBase+a2TileCount;}
 std::array<PixelRect,4> a2SourceRects(TileId id,std::uint8_t mask) {
     if (!isA2Tile(id)) throw std::invalid_argument("Not an A2 tile ID");
-    const auto index=static_cast<int>(id-a2TileBase);
-    const int x=(index%8)*96,y=(index/8)*144;
+    const auto block=autotileBlockBounds(id);
+    const int x=block.x,y=block.y;
     const auto quarters=floorQuarters(mask);
     std::array<PixelRect,4> rects{};
     for (std::size_t i=0;i<rects.size();++i)
@@ -62,12 +62,9 @@ bool isWaterfall(TileId id) noexcept {
 std::array<PixelRect,4> a1SourceRects(TileId id,std::uint8_t mask,std::uint32_t tick) {
     if (!isA1Tile(id)) throw std::invalid_argument("Not an A1 tile ID");
     const int k=static_cast<int>(id-a1TileBase);
-    // Source-block origins in pixels. Animated floor blocks span 288x144;
-    // static floor blocks and waterfall strips span 96x144.
-    constexpr std::array<int,16> bx{0,0,288,288,384,672,384,672,0,288,0,288,384,672,384,672};
-    constexpr std::array<int,16> by{0,144,0,144,0,0,144,144,288,288,432,432,288,288,432,432};
     constexpr std::array<int,4> waterFrames{0,1,2,1};
-    int x=bx[k],y=by[k];
+    const auto block=autotileBlockBounds(id);
+    int x=block.x,y=block.y;
     std::array<PixelRect,4> result{};
     if (isWaterfall(id)) {
         y+=static_cast<int>(tick%3)*48;
@@ -87,6 +84,27 @@ std::array<PixelRect,4> a1SourceRects(TileId id,std::uint8_t mask,std::uint32_t 
 bool isA3Tile(TileId id) noexcept {return id>=a3TileBase && id<a3TileBase+a3TileCount;}
 bool isA4Tile(TileId id) noexcept {return id>=a4TileBase && id<a4TileBase+a4TileCount;}
 bool isAutotile(TileId id) noexcept {return isA1Tile(id)||isA2Tile(id)||isA3Tile(id)||isA4Tile(id);}
+PixelRect autotileBlockBounds(TileId id) {
+    if(isA1Tile(id)) {
+        const int k=static_cast<int>(id-a1TileBase);
+        constexpr std::array<int,16> bx{0,0,288,288,384,672,384,672,0,288,0,288,384,672,384,672};
+        constexpr std::array<int,16> by{0,144,0,144,0,0,144,144,288,288,432,432,288,288,432,432};
+        return {bx[k],by[k],(k==2||k==3||isWaterfall(id))?96:288,144};
+    }
+    if(isA2Tile(id)) {
+        const int k=static_cast<int>(id-a2TileBase);
+        return {(k%8)*96,(k/8)*144,96,144};
+    }
+    if(isA3Tile(id)) {
+        const int k=static_cast<int>(id-a3TileBase);
+        return {(k%8)*96,(k/8)*96,96,96};
+    }
+    if(isA4Tile(id)) {
+        const int k=static_cast<int>(id-a4TileBase),row=k/8;
+        return {(k%8)*96,(row/2)*240+(row%2?144:0),96,row%2?96:144};
+    }
+    throw std::invalid_argument("Not an autotile ID");
+}
 namespace {
 std::array<PixelRect,4> wallRects(int x,int y,std::uint8_t mask) {
     std::array<PixelRect,4> result{};
@@ -101,13 +119,14 @@ std::array<PixelRect,4> wallRects(int x,int y,std::uint8_t mask) {
 }
 std::array<PixelRect,4> a3SourceRects(TileId id,std::uint8_t mask) {
     if (!isA3Tile(id)) throw std::invalid_argument("Not an A3 tile ID");
-    const int k=static_cast<int>(id-a3TileBase);
-    return wallRects((k%8)*96,(k/8)*96,mask);
+    const auto block=autotileBlockBounds(id);
+    return wallRects(block.x,block.y,mask);
 }
 std::array<PixelRect,4> a4SourceRects(TileId id,std::uint8_t mask) {
     if (!isA4Tile(id)) throw std::invalid_argument("Not an A4 tile ID");
     const int k=static_cast<int>(id-a4TileBase),row=k/8;
-    const int x=(k%8)*96,y=(row/2)*240+(row%2?144:0);
+    const auto block=autotileBlockBounds(id);
+    const int x=block.x,y=block.y;
     if (row%2) return wallRects(x,y,mask);
     std::array<PixelRect,4> result{};
     const auto q=floorQuarters(mask);
@@ -115,3 +134,4 @@ std::array<PixelRect,4> a4SourceRects(TileId id,std::uint8_t mask) {
     return result;
 }
 }
+
