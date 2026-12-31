@@ -10,6 +10,7 @@
 #include "encounters.hpp"
 #include "audio.hpp"
 #include "vehicles.hpp"
+#include "asset_library.hpp"
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -35,6 +36,7 @@ struct ProjectDocument {
     AudioLibrary audio{};
     PictureLibrary pictures{};
     std::vector<VehicleDefinition> vehicles{};
+    std::vector<ArtCredit> artCredits{};
 };
 void validateRpgReferences(const ProjectDocument& document);
 std::vector<RecordId> initialParty(const ProjectDocument& document);
@@ -46,3 +48,4 @@ ProjectDocument loadProject(const std::filesystem::path& path);
 // Throws on failure. No crash-durable fsync guarantee.
 void saveProject(const std::filesystem::path& path, const ProjectDocument& document);
 }
+

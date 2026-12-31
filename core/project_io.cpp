@@ -48,6 +48,7 @@ std::string fromHex(std::string_view hex,std::size_t limit=maxTilesetBytes) {
 }
 
 void validateDocument(const ProjectDocument& d) {
+    validateArtCredits(d.artCredits);
     validateSheets(d.sheets);
     const auto infos=mapInfos(d);
     validateMapCatalog(infos,d.nextMapId);
@@ -308,6 +309,16 @@ std::string encodeProject(const ProjectDocument& d) {
     root["database"]["types"]=Json{{"elements",encodeTypes(d.database.elements)},{"weapons",encodeTypes(d.database.weaponTypes)},{"armors",encodeTypes(d.database.armorTypes)}};
     root["database"]["system"]=Json{{"startingGold",d.database.system.startingGold},{"encountersEnabled",d.database.system.encountersEnabled},
         {"showEnemyHP",d.database.system.showEnemyHP},{"agilityOrder",d.database.system.agilityOrder},{"sideView",d.database.system.sideView},{"battlebackPng",toHex(d.database.system.battlebackPng)},{"terms",d.database.system.terms},{"showFollowers",d.database.system.showFollowers},{"dialogueFont",d.database.system.dialogueFont},{"dialogueFontPx",d.database.system.dialogueFontPx},{"windowskin",d.database.system.windowskin},{"iconset",d.database.system.iconset}};
+    if(!d.artCredits.empty()) {
+        Json credits=Json::array();
+        for(const auto& c:d.artCredits) {
+            Json docs=Json::array();
+            for(const auto& f:c.documents)docs.push_back(Json{{"name",f.name},{"bytes",toHex(f.bytes)}});
+            credits.push_back(Json{{"id",c.id},{"name",c.name},{"author",c.author},{"license",c.license},
+                {"sourceUrl",c.sourceUrl},{"archiveHash",c.archiveHash},{"documents",std::move(docs)}});
+        }
+        root["artCredits"]=std::move(credits);
+    }
     auto result = root.dump();
     if (result.size() > maxBytes) throw std::invalid_argument("Project document is too large");
     return result;
@@ -693,6 +704,24 @@ ProjectDocument decodeProject(std::string_view text) {
         for(const auto& id:list)ids.push_back(static_cast<RecordId>(integer(id,maxRecordId)));
         result.startingParty=std::move(ids);
     }
+    if(root.contains("artCredits")) {
+        const auto& credits=root.at("artCredits");
+        if(!credits.is_array()||credits.size()>maxArtLibraries)throw std::invalid_argument("Invalid art credits");
+        std::size_t total=0;
+        for(const auto& c:credits) {
+            ArtCredit credit{c.at("id").get<std::string>(),c.at("name").get<std::string>(),c.at("author").get<std::string>(),
+                c.at("license").get<std::string>(),c.at("sourceUrl").get<std::string>(),c.at("archiveHash").get<std::string>(),{}};
+            const auto& docs=c.at("documents");
+            if(!docs.is_array()||docs.size()>16)throw std::invalid_argument("Invalid art license list");
+            for(const auto& f:docs) {
+                auto bytes=fromHex(f.at("bytes").get_ref<const std::string&>(),maxArtLicenseFile);
+                if(bytes.size()>maxArtCreditBytes-total)throw std::invalid_argument("Art license budget exceeded");
+                total+=bytes.size();
+                credit.documents.push_back({f.at("name").get<std::string>(),std::move(bytes)});
+            }
+            result.artCredits.push_back(std::move(credit));
+        }
+    }
     validateDocument(result);
     return result;
 }
@@ -805,3 +834,4 @@ void saveProject(const std::filesystem::path& path,const ProjectDocument& docume
     std::filesystem::rename(temporary,absolute);
 }
 }
+
