@@ -2,6 +2,7 @@
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <utility>
 #define CHECK(e) do {if(!(e)){std::cerr<<"Failed at line "<<__LINE__<<'\n';return 1;}}while(false)
 int main(){
     using namespace il;
@@ -64,5 +65,26 @@ int main(){
     CHECK(a3SourceRects(a3TileBase,255)[0].x==a3SourceRects(a3TileBase,15)[0].x);
     CHECK(a4SourceRects(a4TileBase+8,0)[0].y==144);
     CHECK(a4SourceRects(a4TileBase+40,0)[0].y==624);
+    // Every source quarter, across every animation tick, lies inside the
+    // block scanned by the editor's sparse palette. Blocks do not overlap.
+    for(const auto& group:std::array<std::pair<TileId,int>,4>{{
+        {a1TileBase,a1TileCount},{a2TileBase,a2TileCount},
+        {a3TileBase,a3TileCount},{a4TileBase,a4TileCount}}}) {
+        for(TileId id=group.first;id<group.first+group.second;++id) {
+            const auto b=autotileBlockBounds(id);
+            const int height=isA3Tile(id)?384:isA4Tile(id)?720:576;
+            CHECK(b.x>=0&&b.y>=0&&b.x+b.width<=768&&b.y+b.height<=height);
+            for(TileId other=group.first;other<id;++other) {
+                const auto c=autotileBlockBounds(other);
+                CHECK(b.x+b.width<=c.x||c.x+c.width<=b.x||b.y+b.height<=c.y||c.y+c.height<=b.y);
+            }
+            for(unsigned tick=0;tick<12;++tick)for(unsigned mask=0;mask<256;++mask) {
+                const auto q=isA1Tile(id)?a1SourceRects(id,mask,tick):isA2Tile(id)?a2SourceRects(id,mask):isA3Tile(id)?a3SourceRects(id,mask):a4SourceRects(id,mask);
+                for(const auto& r:q) CHECK(r.x>=b.x&&r.y>=b.y&&r.x+r.width<=b.x+b.width&&r.y+r.height<=b.y+b.height);
+            }
+        }
+    }
+
     std::cout<<"Autotile masks and source rectangles passed\n";
 }
+

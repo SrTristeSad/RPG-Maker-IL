@@ -34,6 +34,8 @@ bool isA3Tile(TileId id) noexcept;
 bool isA4Tile(TileId id) noexcept;
 bool isAutotile(TileId id) noexcept;
 struct PixelRect { int x,y,width,height; };
+// Full block bounds, including every animation frame; used by sparse palettes.
+PixelRect autotileBlockBounds(TileId id);
 // Compute 4 source rectangles from one standard 768 x 576 A2 sheet.
 std::array<PixelRect,4> a2SourceRects(TileId id,std::uint8_t mask);
 std::array<PixelRect,4> a3SourceRects(TileId id,std::uint8_t mask);
@@ -41,3 +43,4 @@ std::array<PixelRect,4> a4SourceRects(TileId id,std::uint8_t mask);
 // Tick is a nonnegative animation counter, not a saved tile variant.
 std::array<PixelRect,4> a1SourceRects(TileId id,std::uint8_t mask,std::uint32_t tick);
 }
+

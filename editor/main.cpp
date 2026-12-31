@@ -6,6 +6,8 @@
 #include "character_generator.hpp"
 #include "asset_library_dialog.hpp"
 #include <QApplication>
+#include <QTableWidget>
+#include <QPainter>
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QToolBar>
@@ -224,6 +226,23 @@ public:
             document_->sheets[il::a3SheetSlot]=makeSheet(768,384);
             document_->sheets[il::a4SheetSlot]=makeSheet(768,720);
             document_->sheets[il::a5SheetSlot]=makeSheet(384,768);
+            // Sparse A1/A3/A4 assets must preserve IDs and hide empty blocks.
+            MapWorkspace::SheetImages partial{};
+            for(const auto& entry:std::array<std::pair<std::size_t,il::TileId>,3>{{
+                {il::a1SheetSlot,il::a1TileBase+5},{il::a3SheetSlot,il::a3TileBase+3},{il::a4SheetSlot,il::a4TileBase+10}}}) {
+                auto& img=partial[entry.first];
+                img=QImage(768,entry.first==il::a1SheetSlot?576:entry.first==il::a3SheetSlot?384:720,QImage::Format_ARGB32);
+                img.fill(Qt::transparent);
+                const auto b=il::autotileBlockBounds(entry.second);
+                // Pixel only in the last frame/block region, not center preview.
+                img.setPixelColor(b.x+b.width-1,b.y+b.height-1,QColor(0,180,255));
+            }
+            workspace_->setSheets(std::move(partial));
+            const auto* palette=workspace_->findChild<QTableWidget*>("groundPalette");
+            if(!palette||palette->rowCount()!=1||!palette->item(0,0)||!palette->item(0,1)||!palette->item(0,2)||
+               palette->item(0,3)||palette->item(0,0)->data(Qt::UserRole).toUInt()!=il::a1TileBase+5||
+               palette->item(0,1)->data(Qt::UserRole).toUInt()!=il::a3TileBase+3||
+               palette->item(0,2)->data(Qt::UserRole).toUInt()!=il::a4TileBase+10)return false;
             workspace_->setSheets(MapWorkspace::decodeSheets(document_->sheets));
             if (!edits_->apply({{10,2,il::automaticLayer,il::a3TileBase},
                 {11,2,il::automaticLayer,il::a4TileBase},{12,2,il::automaticLayer,il::a5TileBase}})) return false;

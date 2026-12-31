@@ -88,6 +88,16 @@ bool drawAutotile(QPainter& p,const QRect& dest,il::TileId id,std::uint8_t mask,
     }
     return true;
 }
+// Use complete block bounds, not one representative frame: a valid
+// decoration may be transparent in its center or first animation frame.
+bool hasVisiblePixels(const QImage& img,const il::PixelRect& b) {
+    if(img.isNull())return false;
+    if(!img.hasAlphaChannel())return true;
+    for(int y=b.y;y<b.y+b.height;++y)
+        for(int x=b.x;x<b.x+b.width;++x)
+            if(img.pixelColor(x,y).alpha()!=0)return true;
+    return false;
+}
 enum class Tool { Pencil, Rectangle, Ellipse, Fill, Shadow };
 }
 
@@ -328,6 +338,7 @@ MapWorkspace::MapWorkspace(QWidget* parent):QWidget(parent) {
     tabs_->setTabPosition(QTabWidget::South);
     for (int t=0;t<5;++t) {
         auto* palette=new QTableWidget;
+        if(t==0)palette->setObjectName("groundPalette");
         palette->setSelectionMode(QAbstractItemView::ContiguousSelection);
         palette->setSelectionBehavior(QAbstractItemView::SelectItems);
         palette->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -409,7 +420,9 @@ void MapWorkspace::setSheets(SheetImages images) {
     canvas_->cancelStroke();
     sheets_=std::move(images);
     for (int t=0;t<5;++t) rebuildPalette(t);
-    pickBrush(!sheets_[il::a1SheetSlot].isNull()?il::a1TileBase:!sheets_[il::a2SheetSlot].isNull()?il::a2TileBase:!sheets_[il::a3SheetSlot].isNull()?il::a3TileBase:!sheets_[il::a4SheetSlot].isNull()?il::a4TileBase:!sheets_[il::a5SheetSlot].isNull()?il::a5TileBase:1);
+    auto* ground=qobject_cast<QTableWidget*>(tabs_->widget(0));
+    const auto* first=ground->item(0,0);
+    pickBrush(first?first->data(Qt::UserRole).toUInt():0);
     canvas_->update();
 }
 void MapWorkspace::rebuildPalette(int tab) {
@@ -418,9 +431,16 @@ void MapWorkspace::rebuildPalette(int tab) {
     palette->clear();
     const QImage image=tab>0 ? sheets_[tab-1] : sheets_[il::a2SheetSlot];
     std::vector<il::TileId> ground;
+    bool customGround=false;
     if (tab==0) {
         const auto append=[&](std::size_t slot,il::TileId base,int count) {
-            if (!sheets_[slot].isNull()) for(int i=0;i<count;++i) ground.push_back(base+i);
+            if(sheets_[slot].isNull())return;
+            customGround=true;
+            for(int i=0;i<count;++i) {
+                const il::TileId id=base+i;
+                const auto bounds=il::isA5Tile(id)?il::PixelRect{(i%8)*48,(i/8)*48,48,48}:il::autotileBlockBounds(id);
+                if(hasVisiblePixels(sheets_[slot],bounds))ground.push_back(id);
+            }
         };
         append(il::a1SheetSlot,il::a1TileBase,il::a1TileCount);
         append(il::a2SheetSlot,il::a2TileBase,il::a2TileCount);
@@ -428,8 +448,8 @@ void MapWorkspace::rebuildPalette(int tab) {
         append(il::a4SheetSlot,il::a4TileBase,il::a4TileCount);
         append(il::a5SheetSlot,il::a5TileBase,il::a5TileCount);
     }
-    const int cols=!ground.empty()?8:image.isNull()?4:image.width()/48;
-    const int rows=!ground.empty()?static_cast<int>(ground.size()/8):image.isNull()?6:image.height()/48;
+    const int cols=customGround?8:image.isNull()?4:image.width()/48;
+    const int rows=customGround?std::max(1,static_cast<int>((ground.size()+7)/8)):image.isNull()?6:image.height()/48;
     const int offset=tab>0?1:0;
     palette->setColumnCount(cols);
     palette->setRowCount(rows+offset);
@@ -446,7 +466,8 @@ void MapWorkspace::rebuildPalette(int tab) {
     };
     if (offset) add(0,0,0);
     for (int y=0;y<rows;++y) for (int x=0;x<cols;++x) {
-        const auto id=!ground.empty()?ground[y*8+x]:image.isNull()?static_cast<il::TileId>(tab*24+y*cols+x+1):
+        if(customGround&&static_cast<std::size_t>(y*8+x)>=ground.size())continue;
+        const auto id=customGround?ground[y*8+x]:image.isNull()?static_cast<il::TileId>(tab*24+y*cols+x+1):
             il::importedTileBase+(tab-1)*il::importedTilesPerSheet+y*16+x;
         if (image.isNull() && tab==1 && y==0 && x==0) continue; // preserve old placeholder ID mapping
         add(y+offset,x,id);
@@ -586,3 +607,4 @@ void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar
     connect(actual,&QAction::triggered,this,[zoom]{zoom(48);});
     toolbar->addAction(in);toolbar->addAction(out);toolbar->addAction(actual);
 }
+
