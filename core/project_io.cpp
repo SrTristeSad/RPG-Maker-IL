@@ -49,7 +49,7 @@ std::string fromHex(std::string_view hex,std::size_t limit=maxTilesetBytes) {
 
 void validateDocument(const ProjectDocument& d) {
     validateArtCredits(d.artCredits);
-    validateSheets(d.sheets);
+    validateMapTilesets(d);
     const auto infos=mapInfos(d);
     validateMapCatalog(infos,d.nextMapId);
     validateEvents(d.events,infos,d.commonEvents);
@@ -173,6 +173,21 @@ std::string encodeProject(const ProjectDocument& d) {
     for(const auto& entry:d.properties.entries())
         properties.push_back(Json::array({entry.first,entry.second}));
     root["tileProperties"]=std::move(properties);
+    if(!d.tilesetProfiles.empty()){
+        Json profiles=Json::array();
+        for(const auto& p:d.tilesetProfiles){
+            Json images=Json::array(),flags=Json::array();
+            for(const auto& png:p.sheets)images.push_back(toHex(png));
+            for(const auto& entry:p.properties.entries())flags.push_back(Json::array({entry.first,entry.second}));
+            profiles.push_back(Json{{"id",p.id},{"name",p.name},{"sheets",std::move(images)},{"properties",std::move(flags)}});
+        }
+        root["tilesetProfiles"]=std::move(profiles);
+    }
+    if(!d.mapTilesets.empty()){
+        Json assignments=Json::array();
+        for(const auto& [map,id]:d.mapTilesets)assignments.push_back(Json::array({map,id}));
+        root["mapTilesets"]=std::move(assignments);
+    }
     if(d.playerStart) root["playerStart"]=Json::array({d.playerStart->map,d.playerStart->cell.x,d.playerStart->cell.y});
     if(!d.characterPng.empty()) root["characterPng"]=toHex(d.characterPng);
     Json events=Json::array();
@@ -393,6 +408,46 @@ ProjectDocument decodeProject(std::string_view text) {
             result.maps.push_back({info.id,info.parent,info.name,decodeMap(maps.at(i),info.width,info.height)});
         }
     }
+    if(root.contains("tilesetProfiles")){
+        const auto& profiles=root.at("tilesetProfiles");
+        if(!profiles.is_array()||profiles.size()>maxTilesetProfiles)throw std::invalid_argument("Invalid tileset profile list");
+        std::size_t total=0;
+        for(const auto& png:result.sheets)total+=png.size();
+        for(const auto& record:profiles){
+            TilesetProfile profile;
+            profile.id=static_cast<TilesetId>(integer(record.at("id"),maxTilesetId));
+            profile.name=record.at("name").get<std::string>();
+            const auto& images=record.at("sheets");
+            if(!images.is_array()||images.size()!=profile.sheets.size())throw std::invalid_argument("Invalid profile sheets");
+            for(std::size_t i=0;i<profile.sheets.size();++i){
+                auto png=fromHex(images.at(i).get_ref<const std::string&>());
+                if(png.size()>maxProjectTilesetBytes-total)throw std::invalid_argument("Project tileset byte budget exceeded");
+                total+=png.size();profile.sheets[i]=std::move(png);
+            }
+            const auto& props=record.at("properties");
+            if(!props.is_array()||props.size()>maxTileProperties)throw std::invalid_argument("Invalid profile tile properties");
+            std::map<TileId,bool> seen;
+            for(const auto& entry:props){
+                if(!entry.is_array()||entry.size()!=2)throw std::invalid_argument("Invalid profile property");
+                const auto id=static_cast<TileId>(integer(entry.at(0),std::numeric_limits<TileId>::max()));
+                const auto flags=static_cast<TileFlags>(integer(entry.at(1),std::numeric_limits<TileFlags>::max()));
+                if(!seen.emplace(id,true).second)throw std::invalid_argument("Duplicate profile property");
+                profile.properties.set(id,flags);
+            }
+            result.tilesetProfiles.push_back(std::move(profile));
+        }
+    }
+    if(root.contains("mapTilesets")){
+        const auto& assignments=root.at("mapTilesets");
+        if(!assignments.is_array()||assignments.size()>maxMapCount)throw std::invalid_argument("Invalid map assignment list");
+        for(const auto& entry:assignments){
+            if(!entry.is_array()||entry.size()!=2)throw std::invalid_argument("Invalid map tileset assignment");
+            const auto map=static_cast<MapId>(integer(entry.at(0),maxMapId));
+            const auto id=static_cast<TilesetId>(integer(entry.at(1),maxTilesetId));
+            if(!result.mapTilesets.emplace(map,id).second)throw std::invalid_argument("Duplicate map tileset assignment");
+        }
+    }
+    validateMapTilesets(result);
     if(root.contains("playerStart")) {
         const auto& start=root.at("playerStart");
         if(!start.is_array() || start.size()!=3) throw std::invalid_argument("Invalid player start");

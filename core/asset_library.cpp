@@ -92,7 +92,7 @@ void validateArtAsset(const ArtAsset& a,std::string_view png) {
     }
 }
 int importArtAsset(ProjectDocument& doc,const ArtLibrary& library,const ArtAsset& a,std::string png,
-                   ArtTarget target,int destination,bool replace) {
+                   ArtTarget target,int destination,bool replace,TilesetId profile) {
     validateArtAsset(a,png);
     // Stage changes and credits together; no partial import on failed limits or replacement refusal.
     auto next=doc;
@@ -100,11 +100,13 @@ int importArtAsset(ProjectDocument& doc,const ArtLibrary& library,const ArtAsset
     const auto name=assetName(a);
     int result=0;
     switch(target) {
-    case ArtTarget::Tileset:
+    case ArtTarget::Tileset: {
         if(a.type!=ArtType::Tileset||(a.slot=="A5"?destination!=static_cast<int>(a5SheetSlot):destination<0||destination>3))
             throw std::invalid_argument("Choose a compatible tileset slot");
-        if(!next.sheets[destination].empty()&&!replace)throw std::invalid_argument("Tileset replacement was not confirmed");
-        next.sheets[destination]=std::move(png);result=destination;break;
+        auto& sheets=tilesetSheets(next,profile);
+        if(!sheets[destination].empty()&&!replace)throw std::invalid_argument("Tileset replacement was not confirmed");
+        sheets[destination]=std::move(png);result=destination;break;
+    }
     case ArtTarget::Player:
         if(a.type!=ArtType::Character)throw std::invalid_argument("Choose a character sheet");
         if(!next.characterPng.empty()&&!replace)throw std::invalid_argument("Player replacement was not confirmed");
@@ -138,7 +140,7 @@ int importArtAsset(ProjectDocument& doc,const ArtLibrary& library,const ArtAsset
     }
     default:throw std::invalid_argument("Unknown art destination");
     }
-    validateSheets(next.sheets);validateDatabase(next.database);validatePictures(next.pictures);
+    validateMapTilesets(next);validateDatabase(next.database);validatePictures(next.pictures);
     doc=std::move(next);
     return result;
 }

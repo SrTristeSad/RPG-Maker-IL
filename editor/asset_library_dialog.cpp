@@ -62,8 +62,8 @@ void showCredits(QWidget* parent,const std::vector<ArtCredit>& credits) {
     QObject::connect(close,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);dialog.exec();
 }
 }
-bool editArtLibraries(QWidget* parent,ProjectDocument& staged) {
-    QDialog dialog(parent);dialog.setWindowTitle("Art Libraries");dialog.resize(920,620);
+bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile) {
+    QDialog dialog(parent);dialog.setWindowTitle("Art Libraries — "+display(tilesetName(staged,profile)));dialog.resize(920,620);
     auto* layout=new QVBoxLayout(&dialog);
     auto* top=new QHBoxLayout();
     auto* choose=new QPushButton("Open extracted library folder...",&dialog);
@@ -117,7 +117,7 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged) {
             switch(a->type) {
             case ArtType::Tileset:
                 if(a->slot=="A5")option("A5 - static terrain",ArtTarget::Tileset,static_cast<int>(a5SheetSlot));
-                else for(int i=0;i<4;++i)option(QString("Tileset %1%2").arg(QChar(static_cast<char16_t>('B'+i))).arg(staged.sheets[i].empty()?" (empty)":" (occupied)"),ArtTarget::Tileset,i);
+                else for(int i=0;i<4;++i)option(QString("Tileset %1%2").arg(QChar(static_cast<char16_t>('B'+i))).arg(tilesetSheets(staged,profile)[i].empty()?" (empty)":" (occupied)"),ArtTarget::Tileset,i);
                 break;
             case ArtType::Character:
                 option("Player sprite",ArtTarget::Player);
@@ -165,12 +165,12 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged) {
         const auto* lib=currentLibrary();const auto* asset=currentAsset();const int idx=destination->currentIndex();
         if(!lib||!asset||idx<0||static_cast<std::size_t>(idx)>=targets.size()||selectedBytes.empty())return;
         const auto [target,id]=targets[idx];bool occupied=false;
-        if(target==ArtTarget::Tileset)occupied=!staged.sheets[id].empty();
+        if(target==ArtTarget::Tileset)occupied=!tilesetSheets(staged,profile)[id].empty();
         if(target==ArtTarget::Player)occupied=!staged.characterPng.empty();
         if(target==ArtTarget::Actor)if(const auto* actor=findActor(staged.database,static_cast<RecordId>(id)))occupied=!actor->characterPng.empty();
         if(occupied&&QMessageBox::question(&dialog,"Replace existing asset","Replace the selected graphic? For tilesets this changes existing map tiles using that slot.",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         try {
-            auto next=staged;const auto imported=importArtAsset(next,*lib,*asset,selectedBytes,target,id,occupied);
+            auto next=staged;const auto imported=importArtAsset(next,*lib,*asset,selectedBytes,target,id,occupied,profile);
             // Check full serialized project budget and all gameplay references before committing the staged change.
             encodeProject(next);staged=std::move(next);changed=true;
             buttons->button(QDialogButtonBox::Ok)->setEnabled(true);

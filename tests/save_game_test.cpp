@@ -41,5 +41,15 @@ int main(){
     auto reserveSave=decodeSave(doc,encodeSave(doc,saved));
     CHECK(reserveSave.party.actors.empty() && reserveSave.party.reserves.at(1).weaponId==1);
     CHECK(reserveSave.party.changeMember(doc.database,1,true)&&reserveSave.party.actors[0].battler.hp==43);
+    doc.maps.push_back({2,1,"Second map",MapGrid(3,3)});doc.nextMapId=3;
+    for(int y=0;y<3;++y)for(int x=0;x<3;++x)doc.maps[0].grid.setTile(x,y,0,1);
+    doc.properties.set(1,blockAll);
+    const auto profile=createTilesetProfile(doc,"Passable");
+    assignMapTileset(doc,2,profile);
+    auto second=captureGame(doc,player,2,saved.party,state);
+    CHECK(decodeSave(doc,encodeSave(doc,second)).position.map==2);
+    assignMapTileset(doc,2,0);
+    CHECK(rejects([&]{encodeSave(doc,second);}));
     std::cout<<"Save tests passed\n";
 }
+

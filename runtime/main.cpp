@@ -52,18 +52,20 @@ struct Textures {
     std::array<il::SheetSize,9> sizes{};
     ~Textures(){for(auto* texture:values) if(texture) SDL_DestroyTexture(texture);}
     void load(SDL_Renderer* r,const il::TilesetSheets& sheets) {
+        Textures next;
         for(std::size_t i=0;i<sheets.size();++i) {
             if(sheets[i].empty()) continue;
-            sizes[i]=il::pngSheetSize(sheets[i]);
+            next.sizes[i]=il::pngSheetSize(sheets[i]);
             auto* io=SDL_IOFromConstMem(sheets[i].data(),sheets[i].size());
             if(!io) throw std::runtime_error(SDL_GetError());
-            values[i]=IMG_LoadTexture_IO(r,io,true);
-            if(!values[i]) throw std::runtime_error(SDL_GetError());
-            float w=0,h=0;require(SDL_GetTextureSize(values[i],&w,&h));
-            if(w!=sizes[i].width || h!=sizes[i].height) throw std::runtime_error("PNG size mismatch");
-            require(SDL_SetTextureScaleMode(values[i],SDL_SCALEMODE_NEAREST));
-            require(SDL_SetTextureBlendMode(values[i],SDL_BLENDMODE_BLEND));
+            next.values[i]=IMG_LoadTexture_IO(r,io,true);
+            if(!next.values[i]) throw std::runtime_error(SDL_GetError());
+            float w=0,h=0;require(SDL_GetTextureSize(next.values[i],&w,&h));
+            if(w!=next.sizes[i].width || h!=next.sizes[i].height) throw std::runtime_error("PNG size mismatch");
+            require(SDL_SetTextureScaleMode(next.values[i],SDL_SCALEMODE_NEAREST));
+            require(SDL_SetTextureBlendMode(next.values[i],SDL_BLENDMODE_BLEND));
         }
+        values.swap(next.values);sizes.swap(next.sizes);
     }
 };
 void solid(SDL_Renderer* r,SDL_FRect dest,Uint8 red,Uint8 green,Uint8 blue,Uint8 alpha=255){
@@ -588,6 +590,10 @@ il::ProjectDocument sampleProject(){
     d.maps.push_back({2,1,"Interior",il::MapGrid(5,5)});
     for(int y=0;y<5;++y)for(int x=0;x<5;++x)d.maps.back().grid.setTile(x,y,0,1);
     d.nextMapId=3;
+    const auto interior=il::createTilesetProfile(d,"Interior");
+    il::tilesetSheets(d,interior)[1]=d.sheets[0];
+    d.maps.back().grid.setTile(0,0,2,1025);
+    il::assignMapTileset(d,2,interior);
     d.events.push_back({2,1,{1,1},"Door",il::EventTrigger::Touch,false,"",il::PlayerStart{2,{0,0}}});
     il::EventPage guide=il::legacyPage(d.events[0]);
     guide.commands.push_back({il::CommandKind::Switch,"",{},1,1});
@@ -634,7 +640,13 @@ int main(int argc,char** argv){
         require(created);
         require(SDL_SetRenderDrawBlendMode(renderer.get(),SDL_BLENDMODE_BLEND));
         require(SDL_SetRenderLogicalPresentation(renderer.get(),viewW,viewH,SDL_LOGICAL_PRESENTATION_LETTERBOX));
-        Textures textures;textures.load(renderer.get(),document.sheets);
+        Textures textures;
+        auto activeTileset=il::mapTilesetId(document,mapId);
+        textures.load(renderer.get(),il::tilesetSheets(document,activeTileset));
+        const auto loadMapTextures=[&](il::MapId id){
+            const auto next=il::mapTilesetId(document,id);
+            if(next!=activeTileset){textures.load(renderer.get(),il::tilesetSheets(document,next));activeTileset=next;}
+        };
         auto character=loadCharacter(renderer.get(),document.characterPng);
         const auto characterSize=document.characterPng.empty()?il::SheetSize{}:il::characterSheetSize(document.characterPng);
         std::map<const il::EventPage*,TexturePtr> npcTextures;
@@ -645,10 +657,10 @@ int main(int argc,char** argv){
             const auto cell=document.playerStart->cell;
             bool passable=false;
             for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
-                if(il::tilePassable(*map,document.properties,cell.x,cell.y,dir))passable=true;
+                if(il::tilePassable(*map,il::mapProperties(document,mapId),cell.x,cell.y,dir))passable=true;
             if(!passable)throw std::runtime_error("Configured player start is blocked");
             player.emplace(cell);
-        } else if(auto spawn=il::findSpawn(*map,document.properties))player.emplace(*spawn);
+        } else if(auto spawn=il::findSpawn(*map,il::mapProperties(document,mapId)))player.emplace(*spawn);
         const auto originalMap=mapId;
         const auto originalPlayer=player;
         std::map<il::EventId,il::Cell> originalEventPositions;
@@ -657,7 +669,7 @@ int main(int argc,char** argv){
         il::ParallelEvents parallel(sequence.state,&document.commonEvents);
         il::NpcRoutes routes;
         if(smoke){
-            if(!player || !player->step(*map,document.properties,il::Direction::Right))return 5;
+            if(!player || !player->step(*map,il::mapProperties(document,mapId),il::Direction::Right))return 5;
             player->update(1.0f);
             if(player->cell().x!=1 || player->moving())return 6;
             const auto* guide=il::actionEvent(document.events,mapId,player->cell(),player->facing(),sequence.state);
@@ -669,10 +681,11 @@ int main(int argc,char** argv){
             const auto* destination=findMap(target.map);
             bool passable=false;
             for(auto dir:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
-                if(il::tilePassable(*destination,document.properties,target.cell.x,target.cell.y,dir))passable=true;
+                if(il::tilePassable(*destination,il::mapProperties(document,target.map),target.cell.x,target.cell.y,dir))passable=true;
             if(!passable || il::eventBlocks(document.events,target.map,target.cell,sequence.state)){
                 sequence.message="Transfer destination is blocked.";return;
             }
+            loadMapTextures(target.map);
             mapId=target.map;map=destination;player.emplace(target.cell);
         };
         if(smoke){
@@ -683,6 +696,7 @@ int main(int argc,char** argv){
             sequence.begin(*door);
             if(auto target=sequence.takeTransfer())transfer(*target);
             if(mapId!=2 || !player || player->cell().x!=0)return 10;
+            if(activeTileset!=il::mapTilesetId(document,2)||textures.values[0]!=nullptr||!textures.values[1])return 14;
             sequence.message="Welcome!";
         }
         const auto startingActors=il::initialParty(document);
@@ -789,6 +803,7 @@ int main(int argc,char** argv){
         auto loadSlot=[&](std::size_t slot){
             auto loaded=il::readSave(savePath(slot),document);
             const auto* destination=findMap(loaded.position.map);
+            loadMapTextures(loaded.position.map);
             for(auto& e:document.events)e.cell=loaded.eventPositions.at(e.id);
             sequence.reset();party=std::move(loaded.party);sequence.state=std::move(loaded.state);vehicles.restore(std::move(loaded.vehicles));
             mapId=loaded.position.map;map=destination;player.emplace(loaded.position.cell);player->face(loaded.facing);
@@ -801,6 +816,7 @@ int main(int argc,char** argv){
             shopOpen=false;shop=ShopMenu{};field=FieldMenu{};
             for(auto& e:document.events)e.cell=originalEventPositions.at(e.id);
             sequence.reset();parallel.reset();routes.reset();encounterClock.reset();pendingEncounter.reset();
+            loadMapTextures(originalMap);
             mapId=originalMap;map=findMap(mapId);player=originalPlayer;
             party=il::createParty(document.database,startingActors);party.changeGold(document.database.system.startingGold);
             fieldMusic=document.audio.sceneMusic[1];fieldMusicVolume=100;fieldAmbient=0;fieldAmbientVolume=100;audioScene=-1;audio.stopAll();screenEffects.reset();pictures.reset();mapVisuals.reset();mapAnimationTextures.clear();followers.reset();followers.setVisible(document.database.system.showFollowers);
@@ -820,7 +836,7 @@ int main(int argc,char** argv){
                 const auto def=std::find_if(document.vehicles.begin(),document.vehicles.end(),[&](const auto& v){return v.kind==*vehicles.aboard();});
                 if(it!=vehicleTextures.end()&&def!=document.vehicles.end()){leaderTexture=it->second.get();leaderSize=il::characterSheetSize(def->png);}
             }
-            render(renderer.get(),textures,*map,document.properties,player,tick,leaderTexture,leaderSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures,mapVisuals,document.database,mapAnimationTextures,followers,actorMapTextures,vehicles,document.vehicles,vehicleTextures,dialogueWindow);
+            render(renderer.get(),textures,*map,il::mapProperties(document,mapId),player,tick,leaderTexture,leaderSize,document.events,mapId,sequence,routes,npcTextures,screenEffects,pictures,pictureTextures,mapVisuals,document.database,mapAnimationTextures,followers,actorMapTextures,vehicles,document.vehicles,vehicleTextures,dialogueWindow);
         };
         const auto slotsAvailable=[&]{
             std::array<bool,3> slots{};
@@ -835,7 +851,7 @@ int main(int argc,char** argv){
             front.show(Screen::Options);renderFront(renderer.get(),front,document,{});
             front.show(Screen::GameOver);renderFront(renderer.get(),front,document,{});
             newGame();
-            if(mapId!=originalMap || !player || player->cell().x!=0 || sequence.state.switches[1] || party.gold!=document.database.system.startingGold)return 13;
+            if(mapId!=originalMap || !player || player->cell().x!=0 || sequence.state.switches[1] || party.gold!=document.database.system.startingGold||!textures.values[0]||textures.values[1])return 13;
             screenEffects.start(il::ScreenEffect::Weather,1,25);screenEffects.start(il::ScreenEffect::Tint,1,0);
             screenEffects.start(il::ScreenEffect::Flash,0,200);screenEffects.tick(100);
             pictureTextures.emplace(999,BattleGraphics::load(renderer.get(),document.characterPng));
@@ -1099,7 +1115,7 @@ int main(int argc,char** argv){
             }
             screenEffects.tick(elapsed);pictures.tick(elapsed);mapVisuals.tick(elapsed);
             parallel.tick(document.events,mapId,elapsed);
-            routes.tick(document.events,mapId,*map,document.properties,sequence.state,
+            routes.tick(document.events,mapId,*map,il::mapProperties(document,mapId),sequence.state,
                         player?std::optional<il::Cell>{player->cell()}:std::nullopt,elapsed,sequence.active() || (player && player->moving()));
             if(player){
                 const bool wasMoving=player->moving();
@@ -1110,7 +1126,7 @@ int main(int argc,char** argv){
                 }
                 const bool routeWasActive=sequence.moveRoute.has_value();
                 if(sequence.moveRoute){
-                    const auto result=il::advanceForcedRoute(*sequence.moveRoute,*player,routes,document.events,mapId,*map,document.properties,sequence.state,elapsed);
+                    const auto result=il::advanceForcedRoute(*sequence.moveRoute,*player,routes,document.events,mapId,*map,il::mapProperties(document,mapId),sequence.state,elapsed);
                     if(result!=il::RouteResult::Running)sequence.finishMoveRoute(result==il::RouteResult::Complete);
                 }
                 if(!routeWasActive)sequence.tick(elapsed);
@@ -1127,7 +1143,7 @@ int main(int argc,char** argv){
                 dialogueWindow.sync(sequence,elapsed);
                 if(choice<0 && action && !sequence.message.empty()){if(!dialogueWindow.confirm())sequence.dismissMessage();}
                 else if(action && !busy && !player->moving()){
-                    const auto result=vehicles.toggle(*player,mapId,*map,document.properties,document.events,sequence.state);
+                    const auto result=vehicles.toggle(*player,mapId,*map,il::mapProperties(document,mapId),document.events,sequence.state);
                     if(result==il::Boarding::Changed){followers.gather(*player,partyOrder());pendingEncounter.reset();encounterClock.reset();}
                     else if(result==il::Boarding::Blocked)sequence.message="Cannot board or land here.";
                     else if(!vehicles.aboard())if(const auto* e=il::actionEvent(document.events,mapId,player->cell(),player->facing(),sequence.state))sequence.begin(*e);
@@ -1144,11 +1160,11 @@ int main(int argc,char** argv){
                         player->face(*dir);
                         const auto next=il::adjacentCell(player->cell(),*dir);
                         if(vehicles.aboard()){
-                            if(*vehicles.aboard()==il::VehicleKind::Airship||!routes.occupiesPrevious(document.events,mapId,next,sequence.state))vehicles.step(*player,mapId,*map,document.properties,*dir,document.events,sequence.state);
+                            if(*vehicles.aboard()==il::VehicleKind::Airship||!routes.occupiesPrevious(document.events,mapId,next,sequence.state))vehicles.step(*player,mapId,*map,il::mapProperties(document,mapId),*dir,document.events,sequence.state);
                         }else if(vehicles.occupied(mapId,next,false)){}
                         else if(il::eventBlocks(document.events,mapId,next,sequence.state)){
                             if(const auto* e=il::eventAt(document.events,mapId,next);e && il::eventTriggered(*e,sequence.state,il::EventTrigger::Touch))sequence.begin(*e);
-                        }else if(!routes.occupiesPrevious(document.events,mapId,next,sequence.state))player->step(*map,document.properties,*dir);
+                        }else if(!routes.occupiesPrevious(document.events,mapId,next,sequence.state))player->step(*map,il::mapProperties(document,mapId),*dir);
                     }
                 }
             }
@@ -1159,3 +1175,4 @@ int main(int argc,char** argv){
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}
 }
+

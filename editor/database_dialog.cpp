@@ -469,8 +469,8 @@ QWidget* makeTable(QDialog& dialog,il::Database& staged,std::vector<Record> il::
     rebuild(0);return tab;
 }
 }
-bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TilePropertiesEditor& editTiles){
-    auto staged=document.database;auto properties=document.properties;auto common=document.commonEvents;bool changed=false;
+bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TilePropertiesEditor& editTiles,il::TilesetId profile){
+    auto staged=document.database;auto properties=il::tilesetProperties(document,profile);auto common=document.commonEvents;bool changed=false;
     QDialog dialog(parent);dialog.setWindowTitle("Database");dialog.resize(860,600);
     auto* layout=new QVBoxLayout(&dialog);auto* tabs=new QTabWidget;layout->addWidget(tabs,1);
     tabs->addTab(makeTable(dialog,staged,&il::Database::actors,editActor,changed,"Actor"),"Actors");
@@ -544,7 +544,7 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
         auto next=staged;next.system.startingGold=gold->value();next.system.encountersEnabled=encounters->isChecked();next.system.showEnemyHP=hp->isChecked();next.system.agilityOrder=agility->isChecked();next.system.sideView=sideView->isChecked();next.system.showFollowers=followers->isChecked();next.system.battlebackPng=background;
         next.system.dialogueFont=utf8(fontFamily->currentText().trimmed());next.system.dialogueFontPx=fontPx->value();next.system.windowskin=skin->currentData().toInt();next.system.iconset=icons->currentData().toInt();
         for(std::size_t i=0;i<entries.size();++i)next.system.terms[i]=utf8(entries[i]->text().trimmed());
-        try{il::validateDatabase(next);auto candidate=document;candidate.database=next;candidate.commonEvents=common;candidate.properties=properties;
+        try{il::validateDatabase(next);auto candidate=document;candidate.database=next;candidate.commonEvents=common;il::tilesetProperties(candidate,profile)=properties;
             il::validateEvents(candidate.events,il::mapInfos(candidate),candidate.commonEvents);il::validateRpgReferences(candidate);}
         catch(const std::exception& error){QMessageBox::warning(&dialog,"Database",QString::fromUtf8(error.what()));return;}
         changed=changed || next.system.startingGold!=staged.system.startingGold || next.system.encountersEnabled!=staged.system.encountersEnabled ||
@@ -552,5 +552,6 @@ bool editDatabase(QWidget* parent,il::ProjectDocument& document,const TileProper
         staged=std::move(next);dialog.accept();
     });
     if(dialog.exec()!=QDialog::Accepted || !changed)return false;
-    document.database=std::move(staged);document.properties=std::move(properties);document.commonEvents=std::move(common);return true;
+    document.database=std::move(staged);il::tilesetProperties(document,profile)=std::move(properties);document.commonEvents=std::move(common);return true;
 }
+

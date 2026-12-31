@@ -10,7 +10,9 @@
 #include "encounters.hpp"
 #include "audio.hpp"
 #include "vehicles.hpp"
+#include "map_tilesets.hpp"
 #include "asset_library.hpp"
+#include <map>
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -37,6 +39,8 @@ struct ProjectDocument {
     PictureLibrary pictures{};
     std::vector<VehicleDefinition> vehicles{};
     std::vector<ArtCredit> artCredits{};
+    std::vector<TilesetProfile> tilesetProfiles{};
+    std::map<MapId,TilesetId> mapTilesets{};
 };
 void validateRpgReferences(const ProjectDocument& document);
 std::vector<RecordId> initialParty(const ProjectDocument& document);
