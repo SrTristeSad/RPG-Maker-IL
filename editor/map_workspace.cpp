@@ -125,7 +125,8 @@ public:
     int layer=il::automaticLayer;
     il::TileBrush brush{1};
     Tool tool=Tool::Pencil;
-    bool regionMode=false;
+    bool regionMode=false,collisionOverlay=false;
+    il::TileProperties collisionProperties;
     std::vector<il::MapEvent> events;
     il::TileBrush regionBrush{1};
     std::function<void(il::TileId)> regionPicked;
@@ -174,6 +175,31 @@ protected:
                     p.setPen(Qt::white);
                     p.drawText(r,Qt::AlignCenter,QString::number(region));
                 }
+            }
+            if(collisionOverlay&&!regionMode) {
+                const auto surface=il::navigationSurface(grid,collisionProperties,x,y);
+                QColor tint;
+                QString marker;
+                if(surface==il::Navigation::Shallow){tint=QColor(20,170,220,105);marker="B+S";}
+                else if(surface==il::Navigation::Deep){tint=QColor(30,75,210,125);marker="S";}
+                else if(surface==il::Navigation::Waterfall){tint=QColor(135,55,190,125);marker="X";}
+                else if(surface==il::Navigation::Legacy){tint=QColor(35,35,35,100);}
+                else {
+                    bool pass=false;
+                    for(auto d:{il::Direction::Down,il::Direction::Left,il::Direction::Right,il::Direction::Up})
+                        pass|=il::tilePassable(grid,collisionProperties,x,y,d);
+                    tint=pass?QColor(30,210,90,70):QColor(220,45,50,115);
+                    if(!pass)marker="X";else if(surface==il::Navigation::NoLanding)marker="A-";
+                }
+                p.fillRect(r.adjusted(1,1,-1,-1),tint);
+                if(!marker.isEmpty()&&pixels>=36){
+                    p.setPen(Qt::white);p.drawText(r,Qt::AlignCenter,marker);
+                }
+                p.setPen(QPen(QColor(225,45,45,215),2));
+                if(!il::canStep(grid,collisionProperties,x,y,il::Direction::Up))p.drawLine(r.topLeft(),r.topRight());
+                if(!il::canStep(grid,collisionProperties,x,y,il::Direction::Down))p.drawLine(r.bottomLeft(),r.bottomRight());
+                if(!il::canStep(grid,collisionProperties,x,y,il::Direction::Left))p.drawLine(r.topLeft(),r.bottomLeft());
+                if(!il::canStep(grid,collisionProperties,x,y,il::Direction::Right))p.drawLine(r.topRight(),r.bottomRight());
             }
             if(!regionMode)if(const auto* event=il::eventAt(events,events.empty()?0:events.front().map,{x,y})){
                 p.setPen(QPen(Qt::white,1));p.setBrush(QColor(60,110,175,210));
@@ -577,7 +603,15 @@ void MapWorkspace::setEvents(const std::vector<il::MapEvent>& events,il::MapId m
     canvas_->update();
 }
 void MapWorkspace::notifyChange() { canvas_->update(); if (changed) changed(); }
-void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar) {
+void MapWorkspace::setCollisionProperties(const il::TileProperties& p) {
+    canvas_->collisionProperties=p;
+    if(canvas_->collisionOverlay)canvas_->update();
+}
+void MapWorkspace::installActions(QMenu* draw,QMenu* layer,QMenu* scale,QMenu* view,QToolBar* toolbar) {
+    auto* collision=view->addAction("Collision and navigation overlay");
+    collision->setCheckable(true);
+    collision->setToolTip("Green: walkable; red: blocked; cyan B+S: boat/ship; blue S: ship; purple X: waterfall; A-: no landing. Red edges: blocked walking direction.");
+    connect(collision,&QAction::toggled,this,[this](bool enabled){canvas_->collisionOverlay=enabled;canvas_->update();});
     toolbar->addSeparator();
     auto* tools=new QActionGroup(this);
     tools->setExclusive(true);

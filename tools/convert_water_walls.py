@@ -139,7 +139,9 @@ def ninja(collection, output, temp):
         patterns.append(dict(index=k,tile_id=4160+k,name=name,source=path.as_posix(),original_frames=frames,native_width_cells=1))
     rel = "IL/tilesets-A1/ninja-animated-water.png"
     sheet.write(lib.file(rel))
-    lib.asset(rel,"tileset",slot="A1",cell_px=48,patterns=patterns)
+    lib.asset(rel,"tileset",slot="A1",cell_px=48,patterns=patterns,
+              collision_presets=[dict(index=p["index"],kind="waterfall" if p["index"] in (5,7,13) else "shallow")
+                                 for p in patterns])
     # Also deliver ALL original animation frames as regular database animations.
     for name, source, path in zip(["ondas-azuis","ondas-roxas","cachoeira-topo","cachoeira-meio","cachoeira-base"],ripples+falls,RIPPLES+FALLS):
         width,height=dimensions(source)
@@ -200,7 +202,8 @@ def urban(collection, output):
     for slot,sheet,patterns in [("A3",a3,a3patterns),("A4",a4,a4patterns)]:
         rel=f"IL/tilesets-{slot}/urban-{slot.lower()}.png"
         sheet.write(lib.file(rel))
-        lib.asset(rel,"tileset",slot=slot,cell_px=48,patterns=patterns)
+        lib.asset(rel,"tileset",slot=slot,cell_px=48,patterns=patterns,
+                  collision_presets=[dict(index=p["index"],kind="wall") for p in patterns])
     lib.finish("""# Kenney RPG Urban — paredes e superfícies
 A3: quatro estilos de parede automática com bordas e tijolos originais.
 A4: quatro superfícies de construção, com os quatro mesmos estilos de parede

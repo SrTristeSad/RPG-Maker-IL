@@ -37,6 +37,15 @@ int number(const Json& value,int lo,int hi) {
     auto n=value.get<std::int64_t>();if(n<lo||n>hi)throw std::invalid_argument("Manifest integer out of range");
     return static_cast<int>(n);
 }
+ArtCollisionKind collisionKind(const std::string& value) {
+    if(value=="ground")return ArtCollisionKind::Ground;
+    if(value=="wall")return ArtCollisionKind::Wall;
+    if(value=="shallow")return ArtCollisionKind::Shallow;
+    if(value=="deep")return ArtCollisionKind::Deep;
+    if(value=="waterfall")return ArtCollisionKind::Waterfall;
+    if(value=="no_landing")return ArtCollisionKind::NoLanding;
+    throw std::invalid_argument("Unsupported collision preset");
+}
 ArtType type(const std::string& value) {
     if(value=="tileset")return ArtType::Tileset;
     if(value=="character")return ArtType::Character;
@@ -78,6 +87,14 @@ ArtLibrary loadArtLibrary(const fs::path& folder) {
         if(a.type==ArtType::Tileset) {
             a.slot=r.at("slot").get<std::string>();
             artTilesetDestinations(a.slot);
+        }
+        if(r.contains("collision_presets")) {
+            const auto& presets=r.at("collision_presets");
+            if(a.type!=ArtType::Tileset||!presets.is_array()||presets.size()>256)
+                throw std::invalid_argument("Invalid collision presets");
+            for(const auto& p:presets)
+                a.collisionPresets.push_back({number(p.at("index"),0,255),collisionKind(p.at("kind").get<std::string>())});
+            validateArtCollisionPresets(a);
         }
         if(a.type==ArtType::Animation) {
             a.columns=number(r.at("columns"),1,16);a.rows=number(r.at("rows"),1,16);

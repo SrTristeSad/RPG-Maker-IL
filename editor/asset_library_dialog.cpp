@@ -2,6 +2,7 @@
 #include "asset_library.hpp"
 #include "project_io.hpp"
 #include <QComboBox>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -82,6 +83,9 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile)
     preview->setFrameShape(QFrame::StyledPanel);right->addWidget(preview);
     auto* info=new QLabel(&dialog);info->setWordWrap(true);info->setTextFormat(Qt::PlainText);right->addWidget(info);
     auto* destination=new QComboBox(&dialog);auto* form=new QFormLayout();form->addRow("Import to",destination);right->addLayout(form);
+    auto* presets=new QCheckBox("Apply recommended collision / navigation settings",&dialog);
+    presets->setToolTip("Affects only the listed tiles in this map's tileset profile. Keeps terrain tags and other attributes.");
+    presets->setVisible(false);right->addWidget(presets);
     auto* add=new QPushButton("Import selected asset",&dialog);add->setEnabled(false);right->addWidget(add);
     auto* license=new QPushButton("View selected library license",&dialog);license->setEnabled(false);right->addWidget(license);
     right->addStretch();middle->addLayout(right);layout->addLayout(middle,1);
@@ -103,8 +107,19 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile)
         if(!lib||!item)return nullptr;
         const int i=item->data(Qt::UserRole).toInt();return i>=0&&static_cast<std::size_t>(i)<lib->assets.size()?&lib->assets[i]:nullptr;
     };
+    const auto updatePresets=[&]{
+        const auto* a=currentAsset();const int idx=destination->currentIndex();
+        const bool enabled=a&&a->type==ArtType::Tileset&&!a->collisionPresets.empty()&&idx>=0&&static_cast<std::size_t>(idx)<targets.size();
+        presets->setVisible(enabled);presets->setChecked(false);
+        if(!enabled)return;
+        const int dest=targets[idx].second;
+        if(!tilesetSheets(staged,profile)[dest].empty())return;
+        for(const auto& p:a->collisionPresets)
+            if(tilesetProperties(staged,profile).flags(artPresetTileId(*a,dest,p.index)))return;
+        presets->setChecked(true);
+    };
     const auto updateSelection=[&]{
-        selectedBytes.clear();targets.clear();destination->clear();preview->clear();preview->setText("Select an asset");info->clear();add->setEnabled(false);
+        selectedBytes.clear();targets.clear();destination->clear();presets->setVisible(false);preview->clear();preview->setText("Select an asset");info->clear();add->setEnabled(false);
         const auto* lib=currentLibrary();const auto* a=currentAsset();license->setEnabled(lib!=nullptr);
         if(!lib||!a)return;
         info->setText(QString("%1 × %2 | %3\n%4 — %5").arg(a->width).arg(a->height).arg(typeName(a->type)).arg(display(lib->credit.author)).arg(display(lib->credit.license)));
@@ -131,7 +146,7 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile)
             case ArtType::Enemy:option("New enemy (static graphic)",ArtTarget::Enemy);break;
             case ArtType::Animation:option("New database animation",ArtTarget::Animation);break;
             }
-            add->setEnabled(!targets.empty());
+            add->setEnabled(!targets.empty());updatePresets();
         }catch(const std::exception& e){selectedBytes.clear();preview->setText("Preview unavailable");info->setText(display(e.what()));}
     };
     const auto rebuild=[&]{
@@ -163,6 +178,7 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile)
     QObject::connect(list,&QListWidget::currentRowChanged,&dialog,[&](int){updateSelection();});
     QObject::connect(license,&QPushButton::clicked,&dialog,[&]{if(const auto* lib=currentLibrary())showCredits(&dialog,{lib->credit});});
     QObject::connect(projectCredits,&QPushButton::clicked,&dialog,[&]{showCredits(&dialog,staged.artCredits);});
+    QObject::connect(destination,&QComboBox::currentIndexChanged,&dialog,[&](int){updatePresets();});
     QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
         const auto* lib=currentLibrary();const auto* asset=currentAsset();const int idx=destination->currentIndex();
         if(!lib||!asset||idx<0||static_cast<std::size_t>(idx)>=targets.size()||selectedBytes.empty())return;
@@ -171,12 +187,22 @@ bool editArtLibraries(QWidget* parent,ProjectDocument& staged,TilesetId profile)
         if(target==ArtTarget::Player)occupied=!staged.characterPng.empty();
         if(target==ArtTarget::Actor)if(const auto* actor=findActor(staged.database,static_cast<RecordId>(id)))occupied=!actor->characterPng.empty();
         if(occupied&&QMessageBox::question(&dialog,"Replace existing asset","Replace the selected graphic? For tilesets this changes existing map tiles using that slot.",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        const bool usePresets=presets->isVisible()&&presets->isChecked();
+        if(usePresets) {
+            bool hasExisting=false;
+            for(const auto& p:asset->collisionPresets)
+                if(tilesetProperties(staged,profile).flags(artPresetTileId(*asset,id,p.index)))hasExisting=true;
+            if(hasExisting&&QMessageBox::question(&dialog,"Apply collision presets",
+                "Replace the passage and navigation settings of the listed tiles? Other attributes and tags will be preserved.",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        }
         try {
-            auto next=staged;const auto imported=importArtAsset(next,*lib,*asset,selectedBytes,target,id,occupied,profile);
+            auto next=staged;const auto imported=importArtAsset(next,*lib,*asset,selectedBytes,target,id,occupied,profile,usePresets);
             // Check full serialized project budget and all gameplay references before committing the staged change.
             encodeProject(next);staged=std::move(next);changed=true;
             buttons->button(QDialogButtonBox::Ok)->setEnabled(true);
-            hint->setText(QString("Imported %1 (destination %2). Click Apply imports to keep changes.").arg(display(asset->path)).arg(imported));
+            hint->setText(QString("Imported %1 (destination %2)%3. Click Apply imports to keep changes.").arg(display(asset->path)).arg(imported).arg(usePresets?" with collision presets":""));
+            updatePresets();
         }catch(const std::exception& e){QMessageBox::warning(&dialog,"Import failed",display(e.what()));}
     });
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);

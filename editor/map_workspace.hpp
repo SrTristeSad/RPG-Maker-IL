@@ -25,7 +25,8 @@ public:
     void selectMapItem(il::MapId selected);
     void setMapTree(const std::vector<il::MapInfo>& maps,il::MapId selected);
     std::function<void(il::MapId)> mapSelected;
-    void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QToolBar* toolbar);
+    void installActions(QMenu* draw,QMenu* layer,QMenu* scale,QMenu* view,QToolBar* toolbar);
+    void setCollisionProperties(const il::TileProperties&);
     void notifyChange();
     void setEvents(const std::vector<il::MapEvent>& events,il::MapId map);
     bool editProperties(il::TileProperties& properties,QWidget* parent=nullptr);
@@ -50,3 +51,4 @@ private:
     SheetImages sheets_{};
     void rebuildPalette(int tab);
 };
+

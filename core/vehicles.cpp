@@ -12,6 +12,11 @@ bool bounds(const std::vector<MapInfo>& maps,PlayerStart p){
     return false;
 }
 bool samePosition(PlayerStart a,PlayerStart b){return a.map==b.map&&same(a.cell,b.cell);}
+Direction opposite(Direction d){
+    switch(d){case Direction::Down:return Direction::Up;case Direction::Up:return Direction::Down;
+        case Direction::Left:return Direction::Right;case Direction::Right:return Direction::Left;}
+    return d;
+}
 }
 void validateVehicles(const std::vector<VehicleDefinition>& defs,const std::vector<MapInfo>& maps){
     if(defs.size()>3)throw std::invalid_argument("Too many vehicles");
@@ -41,14 +46,14 @@ void validateVehicleState(const std::vector<VehicleDefinition>& defs,const std::
     if(!mounted)throw std::invalid_argument("Unknown mounted vehicle");
 }
 bool vehicleTerrain(VehicleKind kind,const MapGrid& grid,const TileProperties& properties,Cell cell){
-    if(!grid.contains(cell.x,cell.y,0))return false;
+    if(!validKind(kind)||!grid.contains(cell.x,cell.y,0))return false;
     if(kind==VehicleKind::Airship)return true;
-    const int tag=terrainTag(grid,properties,cell.x,cell.y);
-    return tag==1||(kind==VehicleKind::Ship&&tag==2);
+    const auto surface=navigationSurface(grid,properties,cell.x,cell.y);
+    return surface==Navigation::Shallow||(kind==VehicleKind::Ship&&surface==Navigation::Deep);
 }
 bool landTerrain(const MapGrid& grid,const TileProperties& properties,Cell cell){
-    const int tag=terrainTag(grid,properties,cell.x,cell.y);
-    if(tag==1||tag==2)return false;
+    const auto surface=navigationSurface(grid,properties,cell.x,cell.y);
+    if(waterSurface(surface))return false;
     for(auto dir:{Direction::Down,Direction::Left,Direction::Right,Direction::Up})
         if(tilePassable(grid,properties,cell.x,cell.y,dir))return true;
     return false;
@@ -66,8 +71,10 @@ Boarding Vehicles::toggle(Player& player,MapId map,const MapGrid& grid,const Til
     if(auto* v=mounted()){
         const bool air=v->kind==VehicleKind::Airship;
         const auto next=air?player.cell():adjacentCell(player.cell(),player.facing());
+        if(v->position.map!=map||!same(v->position.cell,player.cell()))return Boarding::Blocked;
         if(!landTerrain(grid,properties,next)||eventBlocks(events,map,next,state))return Boarding::Blocked;
-        if(!air&&occupied(map,next))return Boarding::Blocked;
+        if(air&&navigationSurface(grid,properties,next.x,next.y)==Navigation::NoLanding)return Boarding::Blocked;
+        if(!air&&(!tilePassable(grid,properties,next.x,next.y,opposite(player.facing()))||occupied(map,next)))return Boarding::Blocked;
         const auto face=player.facing();player=Player(next);player.face(face);
         state_.aboard.reset();return Boarding::Changed;
     }
@@ -77,13 +84,18 @@ Boarding Vehicles::toggle(Player& player,MapId map,const MapGrid& grid,const Til
         const auto target=air?player.cell():adjacentCell(player.cell(),player.facing());
         if(!same(target,v.position.cell))continue;
         if(!vehicleTerrain(v.kind,grid,properties,target)||eventBlocks(events,map,target,state))return Boarding::Blocked;
+        if(air) {
+            if(!landTerrain(grid,properties,target)||navigationSurface(grid,properties,target.x,target.y)==Navigation::NoLanding)
+                return Boarding::Blocked;
+        } else if(!landTerrain(grid,properties,player.cell())||
+                  !tilePassable(grid,properties,player.cell().x,player.cell().y,player.facing()))return Boarding::Blocked;
         const auto face=player.facing();player=Player(target);player.face(face);v.facing=face;
         state_.aboard=v.kind;return Boarding::Changed;
     }
     return Boarding::None;
 }
 bool Vehicles::step(Player& player,MapId map,const MapGrid& grid,const TileProperties& properties,Direction direction,const std::vector<MapEvent>& events,const GameState& state){
-    auto* v=mounted();if(!v||player.moving()||v->position.map!=map||!directionBit(direction))return false;
+    auto* v=mounted();if(!v||player.moving()||v->position.map!=map||!same(v->position.cell,player.cell())||!directionBit(direction))return false;
     player.face(direction);v->facing=direction;
     const auto next=adjacentCell(player.cell(),direction);
     if(!vehicleTerrain(v->kind,grid,properties,next)||occupied(map,next))return false;
@@ -93,3 +105,4 @@ bool Vehicles::step(Player& player,MapId map,const MapGrid& grid,const TilePrope
     v->position.cell=player.cell();return true;
 }
 }
+

@@ -46,5 +46,24 @@ int main() {
     CHECK(rejected && p.flags(ground)==0);
     CHECK(!canStep(map,p,-1,0,Direction::Right));
     CHECK(!canStep(map,p,0,0,static_cast<Direction>(99)));
+    // Explicit navigation overrides tags and resolves the same surface as walking.
+    p.set(ground,navigationFlags(Navigation::Dry)|0x1000);
+    CHECK(navigationSurface(map,p,0,0)==Navigation::Dry&&tilePassable(map,p,0,0,Direction::Right));
+    p.set(ground,navigationFlags(Navigation::Shallow)|0x7000);
+    CHECK(navigationSurface(map,p,0,0)==Navigation::Shallow&&!tilePassable(map,p,0,0,Direction::Right));
+    p.set(object,navigationFlags(Navigation::Dry)|blockLeft);
+    map.setTile(0,0,2,object);
+    CHECK(navigationSurface(map,p,0,0)==Navigation::Dry&&!tilePassable(map,p,0,0,Direction::Left));
+    CHECK(tilePassable(map,p,0,0,Direction::Right));
+    p.set(object,aboveCharacter|navigationFlags(Navigation::Deep)|0x2000);
+    CHECK(navigationSurface(map,p,0,0)==Navigation::Shallow);
+    CHECK(terrainTag(map,p,0,0)==2); // metadata is unchanged, not the navigation decision
+    CHECK(!canStep(map,p,0,0,Direction::Right));
+    CHECK(navigationSurface(map,p,-1,0)==Navigation::Legacy);
+    CHECK(!validProperties(ground,navigationFlags(static_cast<Navigation>(6))));
+    CHECK(!validProperties(object,navigationFlags(static_cast<Navigation>(7))));
+    p.set(ground,0x1000); // old permissive foot flags stay permissive
+    CHECK(navigationSurface(map,p,0,0)==Navigation::Shallow&&tilePassable(map,p,0,0,Direction::Right));
     std::cout<<"Tile property tests passed\n";
 }
+

@@ -112,11 +112,12 @@ public:
         auto* draw=menuBar()->addMenu("&Draw");
         auto* layer=menuBar()->addMenu("&Layer");
         auto* scale=menuBar()->addMenu("&Scale");
+        auto* view=menuBar()->addMenu("&View");
         auto* tools=addToolBar("Map tools");
         tools->setMovable(false);
         tools->addAction(create); tools->addAction(open); tools->addAction(save_);
         tools->addSeparator(); tools->addAction(undo_); tools->addAction(redo_);
-        workspace_->installActions(draw,layer,scale,tools);
+        workspace_->installActions(draw,layer,scale,view,tools);
         auto* resource=menuBar()->addMenu("&Tools");
         database_=resource->addAction("Database...");
         database_->setShortcut(QKeySequence(Qt::Key_F9));
@@ -340,6 +341,7 @@ private:
         events_->setEnabled(open);
         commonEvents_->setEnabled(open);
         workspace_->setEvents(open?document_->events:std::vector<il::MapEvent>{},selectedMap_);
+        workspace_->setCollisionProperties(open?il::mapProperties(*document_,selectedMap_):il::TileProperties{});
         startPosition_->setEnabled(open);
         character_->setEnabled(open);
         generator_->setEnabled(open);
@@ -749,14 +751,24 @@ private:
             connect(clear,&QPushButton::clicked,&dialog,[&,i,image]{pngs[i].clear();image->setText("Import 3x4 PNG");});
             box->addRow("Start map",maps[i]);box->addRow("X / Y / motion ms",row);box->addRow("Sprite",images);form->addRow(labels[i],widget);
         }
-        auto* note=new QLabel("Boat: terrain tag 1. Ship: tags 1 and 2. Airship: flies over tiles; lands on walkable non-water tiles. Mark water tiles as impassable on foot.");note->setWordWrap(true);layout->addWidget(note);
+        auto* note=new QLabel("Configure Navigation surface in Tileset Properties. Boat: shallow water. Ship: shallow or deep. Waterfalls block vessels. Airship lands on walkable land unless landing is disabled. Legacy tags 1/2 still work.");note->setWordWrap(true);layout->addWidget(note);
         auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
         connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
         if(dialog.exec()!=QDialog::Accepted)return;
         std::vector<il::VehicleDefinition> next;
         for(int i=0;i<3;++i)if(const auto map=maps[i]->currentData().toUInt())next.push_back({static_cast<il::VehicleKind>(i),{map,{xs[i]->value(),ys[i]->value()}},std::move(pngs[i]),speed[i]->value()});
-        try{il::validateVehicles(next,infos);document_->vehicles=std::move(next);dirty_=true;refresh();}
-        catch(const std::exception& error){QMessageBox::warning(this,"Vehicles",QString::fromUtf8(error.what()));}
+        try{
+            il::validateVehicles(next,infos);
+            for(const auto& v:next){
+                const auto& grid=histories_.at(v.start.map).grid();
+                const auto& props=il::mapProperties(*document_,v.start.map);
+                const bool valid=v.kind==il::VehicleKind::Airship?
+                    il::landTerrain(grid,props,v.start.cell)&&il::navigationSurface(grid,props,v.start.cell.x,v.start.cell.y)!=il::Navigation::NoLanding:
+                    il::vehicleTerrain(v.kind,grid,props,v.start.cell);
+                if(!valid)throw std::invalid_argument(std::string(labels[static_cast<int>(v.kind)])+" start is not on a suitable navigation surface.");
+            }
+            document_->vehicles=std::move(next);dirty_=true;refresh();
+        }catch(const std::exception& error){QMessageBox::warning(this,"Vehicles",QString::fromUtf8(error.what()));}
     }
     void editPictures(){
         if(!document_)return;auto staged=document_->pictures;

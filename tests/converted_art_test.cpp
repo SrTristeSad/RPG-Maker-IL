@@ -39,7 +39,7 @@ int main(int argc,char** argv) {
     const std::filesystem::path folder(temp.path().toStdString());
 #endif
     auto libs=il::discoverArtLibraries(folder);
-    CHECK(libs.size()==2);
+    CHECK(libs.size()==3);
     il::ProjectDocument doc{il::Project{"Converted art",5,5},il::MapGrid(5,5)};
     int sheetCount=0,animationCount=0;
     for(const auto& lib:libs)for(const auto& asset:lib.assets) {
@@ -48,8 +48,9 @@ int main(int argc,char** argv) {
         CHECK(!image.isNull()&&image.width()==asset.width&&image.height()==asset.height);
         if(asset.type==il::ArtType::Tileset) {
             const auto dest=il::artTilesetDestinations(asset.slot).front();
-            il::importArtAsset(doc,lib,asset,std::move(bytes),il::ArtTarget::Tileset,dest);
+            il::importArtAsset(doc,lib,asset,std::move(bytes),il::ArtTarget::Tileset,dest,false,il::defaultTilesetId,true);
             ++sheetCount;
+            CHECK(!asset.collisionPresets.empty());
             if(asset.slot=="A1") {
                 // All three real frame images for each selected lake/fall exist
                 // and change their pixel content, not only their coordinates.
@@ -64,10 +65,11 @@ int main(int argc,char** argv) {
                     CHECK(changes01&&changes12);
                 }
             } else {
-                const int expected=asset.slot=="A3"?4:8;
-                const auto base=asset.slot=="A3"?il::a3TileBase:il::a4TileBase;
+                const int expected=asset.slot=="A2"?13:asset.slot=="A3"?4:8;
+                const auto base=asset.slot=="A2"?il::a2TileBase:asset.slot=="A3"?il::a3TileBase:il::a4TileBase;
+                const auto count=asset.slot=="A2"?il::a2TileCount:asset.slot=="A3"?il::a3TileCount:il::a4TileCount;
                 int nonempty=0;
-                for(int k=0;k<(asset.slot=="A3"?il::a3TileCount:il::a4TileCount);++k) {
+                for(int k=0;k<count;++k) {
                     auto r=il::autotileBlockBounds(base+k);
                     bool visible=false;
                     for(int y=r.y;y<r.y+r.height&&!visible;++y)for(int x=r.x;x<r.x+r.width;++x)
@@ -83,11 +85,26 @@ int main(int argc,char** argv) {
             ++animationCount;
         }
     }
-    CHECK(sheetCount==3&&animationCount==5&&doc.artCredits.size()==2);
+    CHECK(sheetCount==4&&animationCount==5&&doc.artCredits.size()==3);
+    CHECK(doc.properties.entries().size()==30);
+    CHECK(il::navigationType(doc.properties.flags(il::a1TileBase))==il::Navigation::Shallow);
+    CHECK(il::navigationType(doc.properties.flags(il::a1TileBase+5))==il::Navigation::Waterfall);
+    CHECK(il::navigationType(doc.properties.flags(il::a2TileBase+10))==il::Navigation::Dry);
+    CHECK(il::navigationType(doc.properties.flags(il::a2TileBase+12))==il::Navigation::Shallow);
+    CHECK(doc.properties.flags(il::a2TileBase+8)==0);
+    CHECK((doc.properties.flags(il::a3TileBase)&il::blockAll)==il::blockAll);
+    CHECK((doc.properties.flags(il::a4TileBase+8)&il::blockAll)==il::blockAll);
+    doc.map.setTile(0,0,0,il::a2TileBase);
+    doc.map.setTile(1,0,0,il::a1TileBase);
+    doc.map.setTile(2,0,0,il::a1TileBase+5);
+    CHECK(il::tilePassable(doc.map,doc.properties,0,0,il::Direction::Right));
+    CHECK(!il::canStep(doc.map,doc.properties,0,0,il::Direction::Right));
+    CHECK(il::vehicleTerrain(il::VehicleKind::Boat,doc.map,doc.properties,{1,0}));
+    CHECK(!il::vehicleTerrain(il::VehicleKind::Ship,doc.map,doc.properties,{2,0}));
     std::multiset<int> frameCounts;
     for(const auto& a:doc.database.animations)frameCounts.insert(a.frames);
     CHECK((frameCounts==std::multiset<int>{3,4,4,5,5}));
     auto reopened=il::decodeProject(il::encodeProject(doc));
-    CHECK(reopened.artCredits==doc.artCredits&&reopened.sheets==doc.sheets&&reopened.database.animations.size()==5);
+    CHECK(reopened.artCredits==doc.artCredits&&reopened.sheets==doc.sheets&&reopened.database.animations.size()==5&&reopened.properties.entries()==doc.properties.entries());
     std::cout<<"Converted art PNGs, actual animation frames, import and license round-trip passed\n";
 }

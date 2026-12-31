@@ -111,7 +111,9 @@ def main():
                       name="Ninja Adventure - Autotiles IL",
                       assets=[{"path": rel.as_posix(), "type": "tileset", "slot": "A2",
                                "width": 768, "height": 576, "bytes": (output / rel).stat().st_size,
-                               "cell_px": 48, "patterns": records}])
+                               "cell_px": 48, "patterns": records,
+                               "collision_presets": [{"index": i, "kind": "shallow" if i in (9,11,12) else "ground"}
+                                                     for i in range(13) if i != 8]}])
         (output / "manifest.json").write_text(json.dumps(result, indent=2, ensure_ascii=False)+"\n", encoding="utf-8")
         (output / "README.md").write_text(
             "# Ninja Adventure — Autotiles IL\n\n"
