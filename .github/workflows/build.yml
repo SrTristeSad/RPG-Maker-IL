@@ -41,11 +41,16 @@ jobs:
         run: |
           & "$PWD/dist/RPG-Maker-IL/il_runtime.exe" --smoke-test
           if ($LASTEXITCODE -ne 0) { throw "Runtime smoke test failed: $LASTEXITCODE" }
+          & "$PWD/dist/RPG-Maker-IL/il_runtime.exe" --smoke-project "$PWD/dist/RPG-Maker-IL/examples/vale-das-aguas.ilproject"
+          if ($LASTEXITCODE -ne 0) { throw "Alpha example smoke test failed: $LASTEXITCODE" }
           $env:QT_QPA_PLATFORM = "offscreen"
           $editor = Start-Process -FilePath "$PWD/dist/RPG-Maker-IL/il_editor.exe" -ArgumentList "--smoke-test" -Wait -PassThru
           if ($editor.ExitCode -ne 0) { throw "Editor smoke test failed: $($editor.ExitCode)" }
+          $example = Start-Process -FilePath "$PWD/dist/RPG-Maker-IL/il_editor.exe" -ArgumentList "--smoke-example" -Wait -PassThru
+          if ($example.ExitCode -ne 0) { throw "Editor alpha example smoke failed: $($example.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: RPG-Maker-IL-Windows-x64-test
           path: dist/RPG-Maker-IL/
           if-no-files-found: error
+

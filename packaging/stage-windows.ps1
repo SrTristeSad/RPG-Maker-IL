@@ -38,4 +38,11 @@ Get-ChildItem (Join-Path $installed "share") -Directory | ForEach-Object {
         Copy-Item $notice $target -Force
     }
 }
+$exampleDir = Join-Path $Destination "examples"
+New-Item -ItemType Directory -Path $exampleDir -Force | Out-Null
+$exampleSource = Join-Path $PSScriptRoot "../examples"
+Copy-Item (Join-Path $exampleSource "vale-das-aguas.ilproject") $exampleDir -Force
+Copy-Item (Join-Path $exampleSource "README.md") $exampleDir -Force
+Copy-Item (Join-Path $exampleSource "licenses") $exampleDir -Recurse -Force
 Write-Host "Staged $Destination"
+

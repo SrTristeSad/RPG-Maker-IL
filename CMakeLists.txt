@@ -10,6 +10,9 @@ add_library(il_core core/project.cpp core/map_grid.cpp core/map_edit.cpp core/pr
 target_include_directories(il_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
 target_link_libraries(il_core PRIVATE nlohmann_json::nlohmann_json)
 if(BUILD_TESTING)
+  add_executable(il_alpha_demo_tests tests/alpha_demo_test.cpp)
+  target_link_libraries(il_alpha_demo_tests PRIVATE il_core)
+  add_test(NAME alpha_demo COMMAND il_alpha_demo_tests "${CMAKE_CURRENT_SOURCE_DIR}/examples/vale-das-aguas.ilproject")
   add_executable(il_core_tests tests/project_test.cpp)
   target_link_libraries(il_core_tests PRIVATE il_core)
   add_test(NAME project_validation COMMAND il_core_tests)
@@ -102,5 +105,8 @@ if(IL_BUILD_DESKTOP)
   add_executable(il_editor WIN32 editor/main.cpp editor/map_workspace.cpp editor/tile_properties_dialog.cpp editor/event_dialog.cpp editor/database_dialog.cpp editor/character_generator.cpp editor/asset_library_dialog.cpp)
   target_link_libraries(il_editor PRIVATE il_core Qt6::Widgets)
   add_dependencies(il_editor il_runtime)
+  add_custom_command(TARGET il_editor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/examples" "$<TARGET_FILE_DIR:il_editor>/examples"
+    VERBATIM)
 endif()
 
